@@ -45,6 +45,7 @@ test('verdicts', () => {
   assert.equal(verdict('c8f5', 'c8f5', 6), 'autopilot');
   assert.equal(verdict('g7g5', 'c8f5', 20), 'wrong');
   assert.equal(verdict('g7g5', null, 20), 'wrong');
+  assert.match(verdictSentence('lucky', { deviationSan: 'Ne2', bookSan: 'Nf3', usualSan: 'Qxd5', replySan: 'Qxd5', bestSan: 'Qxd5', loss: 0 }), /^✓ Same move works: Ne2 instead of Nf3, and your usual Qxd5 is right here too \(the engine’s best\)\.$/);
   const s = verdictSentence('autopilot', { deviationSan: 'f3', bookSan: 'e5', usualSan: 'Bf5', replySan: 'Bf5', bestSan: 'e6', loss: 7.6 });
   assert.match(s, /Autopilot: they played f3, not e5, and your usual Bf5 gives away 8%/);
 });
@@ -78,8 +79,9 @@ test('summary', () => {
     { type: 'review', verdict: 'spotted' },
     { type: 'deviation', verdict: 'spotted', mistakes: 1 },
     { type: 'deviation', verdict: 'autopilot', mistakes: 0 },
+    { type: 'deviation', verdict: 'lucky', mistakes: 0 },
     { type: 'book', mistakes: 0 },
   ]);
-  assert.equal(t, '1 review: 1 right. 3 games, 2 deviations: 1 spotted, 1 autopilot. 1 mistake in your own lines (they’ll come round again sooner).');
+  assert.equal(t, '1 review: 1 right. 4 games, 3 deviations: 1 spotted, 1 same move worked, 1 autopilot. 1 mistake in your own lines (they’ll come round again sooner).');
   assert.equal(epd('rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq - 0 1'), 'rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq -');
 });

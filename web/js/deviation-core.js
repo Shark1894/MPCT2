@@ -100,7 +100,7 @@ export const MISS = new Set(['autopilot', 'wrong']);
 
 export const VERDICT_TEXT = {
   spotted: 'Spotted',
-  lucky: 'Lucky',
+  lucky: 'Same move works',
   autopilot: 'Autopilot',
   wrong: 'Missed',
 };
@@ -113,7 +113,7 @@ export function verdictSentence(v, { deviationSan, bookSan, usualSan, replySan, 
     case 'spotted':
       return `✓ Spotted: ${deviationSan} wasn’t ${bookSan}, and ${replySan} is a good answer${replySan === bestSan ? ' (the engine’s best)' : `; the engine’s best is ${bestSan}`}.${rep}`;
     case 'lucky':
-      return `✓ Lucky: ${deviationSan} instead of ${bookSan}, and your usual ${usualSan} still works here${usualSan === bestSan ? ' (it’s the engine’s best too)' : `. The engine’s best is ${bestSan}`}.${rep}`;
+      return `✓ Same move works: ${deviationSan} instead of ${bookSan}, and your usual ${usualSan} is right here too${usualSan === bestSan ? ' (the engine’s best)' : `. The engine’s best is ${bestSan}`}.${rep}`;
     case 'autopilot':
       return `✗ Autopilot: they played ${deviationSan}, not ${bookSan}, and your usual ${usualSan} gives away ${lost} here. Better: ${bestSan}.${rep}`;
     default:
@@ -131,7 +131,7 @@ export function summaryText(results) {
   if (reviews.length) parts.push(`${reviews.length} ${reviews.length === 1 ? 'review' : 'reviews'}: ${reviews.filter((r) => !MISS.has(r.verdict)).length} right`);
   if (games.length) {
     const g = `${games.length} ${games.length === 1 ? 'game' : 'games'}, ${devs.length} ${devs.length === 1 ? 'deviation' : 'deviations'}`;
-    const v = ['spotted', 'lucky', 'autopilot', 'wrong'].filter((x) => count(devs, x)).map((x) => `${count(devs, x)} ${x === 'wrong' ? 'missed' : x}`);
+    const v = ['spotted', 'lucky', 'autopilot', 'wrong'].filter((x) => count(devs, x)).map((x) => `${count(devs, x)} ${x === 'wrong' ? 'missed' : x === 'lucky' ? 'same move worked' : x}`);
     parts.push(v.length ? `${g}: ${v.join(', ')}` : g);
   }
   const mistakes = results.reduce((n, r) => n + (r.mistakes ?? 0), 0);

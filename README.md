@@ -315,7 +315,7 @@ button shows how many: "Deviation drill (2 due)"), then the games.
   but not your line" when the engine says so) and counts against the line as a partial review (down two stages);
   clean runs change nothing. Another of your repertoire moves ends the game there.
 - The game stops after your reply to the deviation. It's judged by the engine (within 5% of the best is good; a miss
-  is confirmed with a deeper search): **spotted** (a good reply), **lucky** (your usual reply, still good),
+  is confirmed with a deeper search): **spotted** (a good reply), **same move works** (your usual reply, still good),
   **autopilot** (your usual reply, now 5%+ worse) or **missed** (another move 5%+ worse). If the position is in your
   repertoire by another move order, your repertoire move counts as right. The engine's best is shown.
 - Each deviation is kept (`deviation_items`, one per opening and position). Misses get their own schedule (same stages

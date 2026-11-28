@@ -76,7 +76,7 @@ async function start(page, count, rng) {
   await move(page, legal.includes('d7d5') ? 'd7d5' : legal[0]);
   await waitEnd(page);
   const res = await text(page, '#devdrill-result');
-  check(/^(✓ Spotted|✓ Lucky|✗ Autopilot|✗ )/.test(res) && res.includes('instead of d4') || res.includes('not d4') || res.includes('wasn’t d4'), 'verdict on the reply: ' + res);
+  check(/^(✓ Spotted|✓ Same move works|✗ Autopilot|✗ )/.test(res) && res.includes('instead of d4') || res.includes('not d4') || res.includes('wasn’t d4'), 'verdict on the reply: ' + res);
   if (SHOTS) await page.screenshot({ path: `${SHOTS}/devdrill-result.png` });
   const item = await page.evaluate((o) => fetch(`/api/openings/${o}/deviations`).then((r) => r.json()), ids.opening);
   check(item.items.length === 1 && item.items[0].book_san === 'd4' && item.items[0].usual_san === 'd5', 'deviation saved with the book move and your usual reply');
