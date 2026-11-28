@@ -54,15 +54,15 @@ def test_dashboard_mastery_and_forecast(client, setup, db):
     _, o, (a, b, c) = setup
     for _ in range(5):
         make_due(db, a)
-        review(client, a, CARO_ADV)  # streak 5: mastered, due in 30 days
+        review(client, a, CARO_ADV)  # stage 6 (mastered), due in 60 days
     for _ in range(2):
         make_due(db, b)
-        review(client, b, CARO_CLASSIC)  # streak 2: known, due in 3 days
+        review(client, b, CARO_CLASSIC)  # stage 3 (known), due in 11 days
     d = client.get(f"/api/openings/{o['id']}/dashboard").json()
     assert d["stats"]["mastery"] == {"new": 1, "learning": 0, "known": 1, "mastered": 1}
     days = d["forecast"]["days"]
     assert len(days) == 14 and days[0]["date"] == TODAY.isoformat()
-    assert (days[0]["due"], days[3]["due"], d["forecast"]["later"]) == (1, 1, 1)
+    assert (days[0]["due"], days[11]["due"], d["forecast"]["later"]) == (1, 1, 1)  # b in 11 days (FSRS), a later
 
 
 def test_problem_positions_grouped_across_lines(client, setup):

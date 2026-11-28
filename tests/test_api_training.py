@@ -3,7 +3,9 @@ from datetime import date, timedelta
 import pytest
 from sqlalchemy import text
 
-from tests.conftest import count
+from app.core import srs
+
+from tests.conftest import make_due, count
 
 TODAY = date.today()
 CARO = ["e2e4", "c7c6", "d2d4", "d7d5", "e4e5"]  # Black's moves: plies 2 and 4
@@ -39,6 +41,10 @@ def perfect(moves, color):
 
 
 def set_review_date(db, line_id, d):
+    """Due on d; when that's today, as if the wait had passed (see conftest.make_due)."""
+    if d == TODAY:
+        make_due(db, line_id)
+        return
     with db.begin() as conn:
         conn.execute(text("UPDATE lines SET next_review_on = :d WHERE id = :id"), {"d": d, "id": line_id})
 
@@ -75,88 +81,103 @@ def test_training_errors(client, rep):
 # ---- recording reviews ----------------------------------------------------
 
 
+def fsrs_steps(ratings):
+    """What FSRS gives for these ratings when each review comes exactly when due:
+    [(stage, days to the next review)]."""
+    sch = srs.Scheduler()
+    memory, gap, out = None, 0, []
+    for rating in ratings:
+        memory, interval = sch.review(memory, rating, gap)
+        out.append((srs.stage_of(memory.stability), interval))
+        gap = interval
+    return out
+
+
 def test_correct_reviews_build_streak_and_push_review_date(client, rep, db):
     o, (line,) = make_opening(client, rep, "Caro", "black", CARO)
-    expected_days = [1, 3, 7, 14, 30, 60, 60]
-    for n, days in enumerate(expected_days, start=1):
+    expected = fsrs_steps([srs.GOOD] * 6)
+    assert [d for _, d in expected] == [2, 11, 46, 60, 60, 60]  # FSRS defaults, capped at 60 days
+    for n, (stage, days) in enumerate(expected, start=1):
         set_review_date(db, line, TODAY)  # due: only due reviews move the schedule
         r = review(client, line, perfect(CARO, "black"))
         assert r.status_code == 201
         body = r.json()
-        assert (body["correct"], body["mistakes"], body["streak"], body["early"]) == (True, 0, min(n, 6), False)
+        assert (body["correct"], body["mistakes"], body["streak"], body["early"]) == (True, 0, stage, False)
         assert body["next_review_on"] == (TODAY + timedelta(days=days)).isoformat()
-    assert count(db, "line_reviews") == 7
-    assert count(db, "move_attempts") == 14
+        assert (body["recall"] is None) == (n == 1)  # predicted from the second review on
+        if n > 1:
+            assert 0.88 < body["recall"] < 0.92 or days == 60  # reviewed when due: about the 90% target
+    assert count(db, "line_reviews") == 6
+    assert count(db, "move_attempts") == 12
     assert client.get(f"/api/openings/{o['id']}/training").json()["lines"] == []  # nothing due
 
 
-def test_mistake_drops_two_stages_and_makes_line_due_today(client, rep, db):
+def test_mistake_lowers_stability_and_makes_line_due_today(client, rep, db):
     o, (line,) = make_opening(client, rep, "Caro", "black", CARO)
     for _ in range(3):
         set_review_date(db, line, TODAY)
-        review(client, line, perfect(CARO, "black"))
+        before = review(client, line, perfect(CARO, "black")).json()
+    set_review_date(db, line, TODAY)
     r = review(client, line, [(2, "c7c6"), (4, "e7e6"), (4, "d7d6"), (4, "d7d5")]).json()
-    assert (r["correct"], r["mistakes"], r["streak"]) == (False, 2, 1)  # stage 3 -> 1
+    assert (r["correct"], r["mistakes"]) == (False, 2)
+    assert r["stability"] < before["stability"] / 5 and r["streak"] < before["streak"]
     assert r["next_review_on"] == TODAY.isoformat()
     due = client.get(f"/api/openings/{o['id']}/training").json()["lines"]
-    assert [(line_["id"], line_["streak"]) for line_ in due] == [(line, 1)]
-
+    assert [(line_["id"], line_["streak"]) for line_ in due] == [(line, r["streak"])]
     with db.connect() as conn:
-        wrong = conn.execute(text("SELECT played_uci FROM move_attempts WHERE NOT correct ORDER BY id")).scalars().all()
-    assert wrong == ["e7e6", "d7d6"]  # the wrong moves actually played are kept
-
+        row = conn.execute(text("SELECT rating, recall, stability FROM line_reviews ORDER BY id DESC LIMIT 1")).one()
+    assert row.rating == srs.AGAIN and row.recall is not None and abs(row.stability - r["stability"]) < 1e-6
 
 def test_practice_retry_does_not_change_schedule(client, rep):
     o, (line,) = make_opening(client, rep, "Caro", "black", CARO)
-    review(client, line, perfect(CARO, "black"))  # stage 1, due tomorrow
-    review(client, line, [(2, "c7c5"), (2, "c7c6"), (4, "d7d5")])  # mistake: stage 0, due today
+    review(client, line, perfect(CARO, "black"))  # due in 2 days
+    wrong = review(client, line, [(2, "c7c5"), (2, "c7c6"), (4, "d7d5")]).json()  # early mistake: due today
+    assert wrong["next_review_on"] == TODAY.isoformat()
     r = review(client, line, perfect(CARO, "black"), practice=True).json()
-    assert (r["correct"], r["practice"], r["streak"]) == (True, True, 0)
+    assert (r["correct"], r["practice"], r["streak"], r["stability"]) == (True, True, wrong["streak"], wrong["stability"])
     assert r["next_review_on"] == TODAY.isoformat()
-    # The next real review relearns the line from stage 0, ignoring the practice run
+    # The next real review relearns the line (same day), ignoring the practice run
     r = review(client, line, perfect(CARO, "black")).json()
-    assert (r["streak"], r["next_review_on"]) == (1, (TODAY + timedelta(days=1)).isoformat())
+    assert r["kind"] == "relearn" and r["next_review_on"] >= (TODAY + timedelta(days=1)).isoformat()
 
 
 def test_relearning_a_well_known_line(client, rep, db):
-    """Stage 6 (60 days), missed: down to 4 and due today; a second miss drops no further;
-    put right, it comes back in 14 days; then it climbs again."""
+    """A well-known line missed: due today; put right the same day, it comes back after a short
+    wait (well under what it had); then it grows again, more slowly than before."""
     o, (line,) = make_opening(client, rep, "Caro", "black", CARO)
-    for _ in range(6):
+    for _ in range(4):
         set_review_date(db, line, TODAY)
-        review(client, line, perfect(CARO, "black"))
+        known = review(client, line, perfect(CARO, "black")).json()
     set_review_date(db, line, TODAY)
     wrong = [(2, "c7c5"), (2, "c7c6"), (4, "d7d5")]
     r = review(client, line, wrong).json()
-    assert (r["streak"], r["next_review_on"], r["early"]) == (4, TODAY.isoformat(), False)
-    r = review(client, line, wrong).json()
-    assert (r["streak"], r["next_review_on"]) == (4, TODAY.isoformat())
+    assert (r["next_review_on"], r["early"]) == (TODAY.isoformat(), False)
+    r2 = review(client, line, wrong).json()  # missed again the same day
+    assert r2["next_review_on"] == TODAY.isoformat() and r2["stability"] <= r["stability"]
     r = review(client, line, perfect(CARO, "black")).json()
-    assert (r["correct"], r["early"], r["streak"], r["next_review_on"]) == (True, False, 4, (TODAY + timedelta(days=14)).isoformat())
-    set_review_date(db, line, TODAY)
-    r = review(client, line, perfect(CARO, "black")).json()
-    assert (r["streak"], r["next_review_on"]) == (5, (TODAY + timedelta(days=30)).isoformat())
+    assert (r["correct"], r["early"], r["kind"]) == (True, False, "relearn")
+    assert TODAY + timedelta(days=1) <= date.fromisoformat(r["next_review_on"]) < TODAY + timedelta(days=14)
     with db.connect() as conn:
-        kinds = conn.execute(text("SELECT stage_before, streak, kind FROM line_reviews ORDER BY id")).all()
-    assert [tuple(k) for k in kinds[-5:]] == [(5, 6, "due"), (6, 4, "due"), (4, 4, "relearn"), (4, 4, "relearn"), (4, 5, "due")]
+        kinds = conn.execute(text("SELECT kind, rating FROM line_reviews ORDER BY id")).all()
+    assert [tuple(k) for k in kinds[-4:]] == [("due", 3), ("due", 1), ("relearn", 1), ("relearn", 3)]
 
 
 def test_early_clean_review_leaves_schedule_alone(client, rep, db):
-    """Training a line before it's due can't skip it up the stages."""
+    """Training a line before it's due can't skip the waits."""
     o, (line,) = make_opening(client, rep, "Caro", "black", CARO)
-    first = review(client, line, perfect(CARO, "black")).json()  # new lines are due: streak 1
-    assert (first["streak"], first["early"]) == (1, False)
+    first = review(client, line, perfect(CARO, "black")).json()  # new lines are due
+    assert (first["streak"], first["early"], first["next_review_on"]) == (1, False, (TODAY + timedelta(days=2)).isoformat())
     for _ in range(3):  # trained again (e.g. from a dashboard row) while not due
         r = review(client, line, perfect(CARO, "black")).json()
-        assert (r["correct"], r["early"], r["practice"], r["streak"]) == (True, True, False, 1)
-        assert r["next_review_on"] == (TODAY + timedelta(days=1)).isoformat()
+        assert (r["correct"], r["early"], r["practice"], r["kind"]) == (True, True, False, "early")
+        assert (r["stability"], r["next_review_on"]) == (first["stability"], first["next_review_on"])
     assert count(db, "line_reviews") == 4  # still recorded: they count towards accuracy
     dash = client.get(f"/api/openings/{o['id']}/dashboard").json()
     assert (dash["stats"]["reviews"], dash["stats"]["accuracy"]) == (4, 1.0)
     # Once due, the next review moves it on from where it was
     set_review_date(db, line, TODAY)
     r = review(client, line, perfect(CARO, "black")).json()
-    assert (r["early"], r["streak"], r["next_review_on"]) == (False, 2, (TODAY + timedelta(days=3)).isoformat())
+    assert (r["early"], r["next_review_on"]) == (False, (TODAY + timedelta(days=fsrs_steps([srs.GOOD] * 2)[1][1])).isoformat())
 
 
 def test_early_review_with_a_mistake_still_counts(client, rep, db):
@@ -164,9 +185,10 @@ def test_early_review_with_a_mistake_still_counts(client, rep, db):
     set_review_date(db, line, TODAY)
     review(client, line, perfect(CARO, "black"))
     set_review_date(db, line, TODAY)
-    review(client, line, perfect(CARO, "black"))  # streak 2, due in 3 days
+    before = review(client, line, perfect(CARO, "black")).json()  # due in 11 days
     r = review(client, line, [(2, "c7c5"), (2, "c7c6"), (4, "d7d5")]).json()
-    assert (r["correct"], r["early"], r["streak"], r["next_review_on"]) == (False, True, 0, TODAY.isoformat())  # 2 -> 0
+    assert (r["correct"], r["early"], r["next_review_on"]) == (False, True, TODAY.isoformat())
+    assert r["stability"] < before["stability"]
     assert [x["id"] for x in client.get(f"/api/openings/{o['id']}/training").json()["lines"]] == [line]
 
 
@@ -228,17 +250,18 @@ def test_transposed_review_is_neutral(client, rep, db):
 
 def test_partial_review_mistakes_count_clean_changes_nothing(client, rep, db):
     o, (line,) = make_opening(client, rep, "Caro", "black", CARO)
-    for _ in range(4):
+    for _ in range(3):
         set_review_date(db, line, TODAY)
-        review(client, line, perfect(CARO, "black"))  # stage 4, due in 14 days
+        known = review(client, line, perfect(CARO, "black")).json()
     r = review(client, line, [(4, "d7d5")], from_ply=4).json()
-    assert (r["kind"], r["streak"], r["early"]) == ("partial", 4, False)
-    assert r["next_review_on"] == (TODAY + timedelta(days=14)).isoformat()
+    assert (r["kind"], r["streak"], r["early"], r["stability"]) == ("partial", known["streak"], False, known["stability"])
+    assert r["next_review_on"] == known["next_review_on"]
     assert review(client, line, [(2, "c7c6")], from_ply=4).status_code == 422  # outside the part
     r = review(client, line, [(2, "c7c6")], to_ply=2).json()  # drill stopped after ply 2: clean
-    assert (r["kind"], r["streak"]) == ("partial", 4)
+    assert (r["kind"], r["stability"]) == ("partial", known["stability"])
     r = review(client, line, [(4, "e7e6"), (4, "d7d5")], from_ply=3).json()
-    assert (r["kind"], r["correct"], r["streak"], r["next_review_on"]) == ("partial", False, 2, TODAY.isoformat())
+    assert (r["kind"], r["correct"], r["next_review_on"]) == ("partial", False, TODAY.isoformat())
+    assert r["stability"] < known["stability"]
 
 
 def test_transposition_lookup(client, rep, db):

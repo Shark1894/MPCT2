@@ -66,7 +66,7 @@ async function seed(page) {
       },
       { id, moves },
     );
-  // Advance: 3 clean (streak 3, due in 7 days). Classical: 1 clean (due tomorrow). Others new.
+  // Advance: 3 clean (FSRS: stage 5). Classical: 1 clean (due in 2 days). Others new.
   for (let i = 0; i < 3; i++) {
     makeDue([s.ids[0]]);
     await clean(s.ids[0], CARO[0]);
@@ -111,13 +111,15 @@ async function seed(page) {
   await settle(page, 900);
   check((await text(page, '#stat-lines')) === '4' && (await page.inputValue('#dash-tag')) === '', 'tapping it again shows all lines');
 
-  // ---- streak rows list their lines ----------------------------------------------------
-  const row3 = '#dash-streaks .sb-row[data-key="3"]';
-  check((await page.isHidden('#sb-lines-3')) && (await page.getAttribute(`${row3} .sb-label`, 'aria-expanded')) === 'false', 'streak rows start closed');
+  // ---- stage rows list their lines -----------------------------------------------------
+  const advLine = await page.evaluate(async (id) => (await fetch(`/api/openings/${mpct.repertoire._opening().id}/dashboard`).then((r) => r.json())).lines.find((l) => l.id === id), s.ids[0]);
+  const key = advLine.streak; // FSRS stage after 3 clean reviews
+  const row3 = `#dash-streaks .sb-row[data-key="${key}"]`;
+  check((await page.isHidden(`#sb-lines-${key}`)) && (await page.getAttribute(`${row3} .sb-label`, 'aria-expanded')) === 'false', 'stage rows start closed');
   await page.click(`${row3} .sb-label`);
   await settle(page, 200);
-  const items = await page.$$eval('#sb-lines-3 .sb-line', (els) => els.map((e) => e.textContent));
-  check(items.length === 1 && items[0].includes('1.e4 c6 2.d4 d5 3.e5 Bf5') && items[0].includes('Advance') && items[0].includes('In 7 days'), '3× row lists its line, branch and next review: ' + items);
+  const items = await page.$$eval(`#sb-lines-${key} .sb-line`, (els) => els.map((e) => e.textContent));
+  check(items.length === 1 && items[0].includes('1.e4 c6 2.d4 d5 3.e5 Bf5') && items[0].includes('Advance') && /In \d+ (days|weeks)/.test(items[0]), `stage ${key} row lists its line, branch and next review: ` + items);
   const newItems = await page.$$eval('#dash-streaks .sb-row[data-key="new"] + .sb-lines .sb-line', (els) => els.length);
   check(newItems === 2, 'new row holds two lines');
   check((await page.$('#dash-streaks .sb-row.zero button.sb-label')) === null, 'empty rows have nothing to open');
@@ -125,9 +127,9 @@ async function seed(page) {
   await settle(page, 900);
   await page.selectOption('#dash-tag', '');
   await settle(page, 900);
-  check(await page.isVisible('#sb-lines-3'), 'an open row stays open when the dashboard redraws');
+  check(await page.isVisible(`#sb-lines-${key}`), 'an open row stays open when the dashboard redraws');
   if (SHOTS) await page.screenshot({ path: `${SHOTS}/progress-desktop.png`, fullPage: true });
-  await page.click('#sb-lines-3 .sb-line');
+  await page.click(`#sb-lines-${key} .sb-line`);
   await settle(page, 700);
   check((await page.isVisible('main.layout')) && (await page.evaluate(() => mpct.game.moves.map((m) => m.san).join(' '))) === 'e4 c6 d4 d5 e5 Bf5', 'tapping a listed line shows it on the board');
 
@@ -143,14 +145,14 @@ async function seed(page) {
   await page.waitForSelector('#train-end:not([hidden])', { timeout: 5000 });
   await page.waitForFunction(() => /Early review|Stage|Not saved/.test(document.querySelector('.train-result')?.textContent ?? ''), null, { timeout: 5000 });
   const result = await page.textContent('.train-result');
-  check(/Early review \(not due yet\): stays at stage 3, next review in 7 days/.test(result), 'end card says the early review left the schedule alone: ' + result);
+  check(new RegExp(`Early review \\(not due yet\\): stays at stage ${key}, next review in \\d+ days`).test(result), 'end card says the early review left the schedule alone: ' + result);
   await page.click('#train-stop');
   await settle(page);
   const after = await page.evaluate(async (id) => {
     const d = await fetch(`/api/openings/${(mpct.repertoire._opening()).id}/dashboard`).then((r) => r.json());
     return d.lines.find((l) => l.id === id);
   }, s.ids[0]);
-  check(after.streak === 3 && after.reviews === 4 && after.correct === 4, 'streak still 3, the review counted: ' + JSON.stringify({ streak: after.streak, reviews: after.reviews }));
+  check(after.streak === key && after.reviews === 4 && after.correct === 4 && after.next_review_on === advLine.next_review_on, 'stage and next review unchanged, the review counted: ' + JSON.stringify({ streak: after.streak, reviews: after.reviews }));
 
   // ---- overview: whole repertoire + branches per opening ----------------------------
   await page.click('#view-dashboard');

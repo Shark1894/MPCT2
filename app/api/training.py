@@ -64,8 +64,10 @@ class ReviewOut(BaseModel):
     practice: bool
     early: bool  # the line wasn't due: a clean run leaves the schedule unchanged
     kind: str
-    streak: int
+    streak: int  # stage label (from stability)
     next_review_on: date
+    recall: float | None  # predicted chance of a perfect run before this review (counted reviews)
+    stability: float | None  # days until the predicted chance falls to 90%
     alerts: list[AlertOut]  # moves you keep playing instead that just reached the threshold
 
 

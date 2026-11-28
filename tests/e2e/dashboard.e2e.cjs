@@ -73,8 +73,11 @@ const rows = (p) => p.$$eval('#dash-lines .dash-line', (els) => els.map((e) => e
   check(order[order.length - 1] === '1.e4 c6 2.d4 d5 3.e5 Bf5', 'line with longest interval listed last');
   check(order.length === 3, 'three lines listed');
   const adv = page.locator('.dash-line', { hasText: '3.e5 Bf5' });
-  check((await adv.locator('.dash-due').textContent()) === 'In 3 days', 'next review shown relative (streak 2 = 3 days): ' + (await adv.locator('.dash-due').textContent()));
-  check((await adv.locator('.dash-streak').textContent()) === 'Stage 2', 'stage shown');
+  const advApi = await page.evaluate(async () => (await fetch(`/api/openings/${mpct.repertoire._opening().id}/dashboard`).then((r) => r.json())).lines.find((l) => l.moves.at(-1) === 'Bf5'));
+  const days = Math.round((new Date(advApi.next_review_on) - new Date(new Date().toISOString().slice(0, 10))) / 864e5);
+  const dueText = await adv.locator('.dash-due').textContent();
+  check(dueText === (days === 1 ? 'Tomorrow' : `In ${days} days`), `next review shown relative (${days} days): ` + dueText);
+  check((await adv.locator('.dash-streak').textContent()) === `Stage ${advApi.streak}`, 'stage shown');
   const dots = await adv.locator('.dot').evaluateAll((els) => els.map((e) => e.className.replace('dot ', '')));
   check(JSON.stringify(dots) === '["empty","good","bad","good","good"]', 'last 5 results, oldest first: ' + dots);
   const classic = page.locator('.dash-line', { hasText: '3.Nc3 dxe4' });

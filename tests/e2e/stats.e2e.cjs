@@ -105,8 +105,9 @@ const rows = (p) => p.evaluate(() => fetch('/api/time?tz=UTC').then((r) => r.jso
     INSERT INTO repertoires (name) VALUES ('Recall');
     INSERT INTO openings (repertoire_id, name, color) SELECT id, 'Caro', 'black' FROM repertoires WHERE name = 'Recall';
     INSERT INTO lines (opening_id) SELECT id FROM openings WHERE name = 'Caro';
-    INSERT INTO line_reviews (line_id, reviewed_at, correct, stage_before, streak, kind)
-    SELECT l.id, now() - make_interval(days => v.ago) - make_interval(mins => g), g > v.wrong, v.stage, v.stage, v.kind
+    INSERT INTO line_reviews (line_id, reviewed_at, correct, stage_before, streak, kind, recall)
+    SELECT l.id, now() - make_interval(days => v.ago) - make_interval(mins => g), g > v.wrong, v.stage, v.stage, v.kind,
+           CASE WHEN v.stage > 0 AND v.kind = 'due' THEN 0.9 END
     FROM lines l JOIN openings o ON o.id = l.opening_id AND o.name = 'Caro'
     CROSS JOIN (VALUES (5, 40, 1, 'due', 2), (2, 30, 6, 'due', 3), (1, 5, 0, 'due', 4), (0, 1, 0, 'due', 5),
                        (2, 3, 1, 'relearn', 6), (3, 2, 0, 'early', 7), (3, 1, 0, 'due', 120)) AS v(stage, n, wrong, kind, ago)
@@ -117,10 +118,12 @@ const rows = (p) => p.evaluate(() => fetch('/api/time?tz=UTC').then((r) => r.jso
   await page.click('.tr-chip-btn[data-recall="all"]');
   await page.waitForSelector('.st-rc-row[data-stage="5"]');
   const rc = async (stage, sel) => (await page.textContent(`.st-rc-row[data-stage="${stage}"] ${sel}`)).trim();
-  // the seeded line has no moves, so its target is for 1-move lines (95-98%)
-  check((await rc(5, '.st-rc-pct')) === '98%' && (await rc(5, '.st-rc-verdict')).startsWith('About right'), 'stage 5 at 98%: about right for short lines');
-  check((await rc(2, '.st-rc-pct')) === '80%' && (await rc(2, '.st-rc-verdict')).startsWith('Wait may be too long'), 'stage 2 at 80%: wait too long');
-  check((await rc(5, '.st-rc-verdict')).includes('aim 95%–98%'), 'the target is shown: ' + (await rc(5, '.st-rc-verdict')));
+  // seeded predictions: 90% for every due review after a line's first
+  check((await rc(5, '.st-rc-pct')) === '98%' && (await rc(5, '.st-rc-verdict')).startsWith('Higher than predicted'), 'stage 5 at 98% vs 90%: higher than predicted');
+  check((await rc(2, '.st-rc-pct')) === '80%' && (await rc(2, '.st-rc-verdict')).startsWith('Lower than predicted'), 'stage 2 at 80% vs 90%: lower than predicted');
+  check((await rc(5, '.st-rc-verdict')).includes('predicted 90%'), 'the prediction is shown: ' + (await rc(5, '.st-rc-verdict')));
+  check((await page.locator('.st-rc-row[data-stage="5"] .st-rc-tick').count()) === 1, 'and marked on the bar');
+  check((await rc(4, '.st-rc-name')).includes('2–4 weeks'), 'stage labels say how long lines stay remembered');
   check((await rc(1, '.st-rc-verdict')).startsWith('Too few'), 'stage 1 with 5 reviews: too few to tell');
   check((await rc(0, '.st-rc-verdict')).startsWith('First go'), 'stage 0 is the first go at new lines');
   check((await rc(3, '.st-rc-rate')).includes('1/1'), 'all time includes the old stage 3 review');
@@ -130,12 +133,26 @@ const rows = (p) => p.evaluate(() => fetch('/api/time?tz=UTC').then((r) => r.jso
   await page.waitForFunction(() => document.querySelector('.tr-chip-btn[data-recall="90"]')?.getAttribute('aria-pressed') === 'true');
   check((await rc(3, '.st-rc-pct')) === '–', '90 days leaves the old review out');
   check((await page.locator('#st-recall .st-tbl tr').count()) === 8, 'recall as a table: a row per stage');
+  // scheduling settings
+  check((await page.$eval('#st-srs-retention', (s) => s.value)) === '0.9' && (await page.$eval('#st-srs-wait', (s) => s.value)) === '60', 'target 90%, longest wait 2 months');
+  check((await page.textContent('.st-srs-status')).includes('default settings'), 'using FSRS defaults');
+  await page.selectOption('#st-srs-wait', '90');
+  await page.waitForFunction(() => document.querySelector('#st-srs-wait')?.value === '90' && /worked out again/.test(document.body.textContent));
+  const srs = await page.evaluate(() => fetch('/api/srs').then((r) => r.json()));
+  check(srs.max_interval === 90, 'longest wait saved');
+  await page.click('#st-srs-fit');
+  await page.waitForSelector('dialog[open]');
+  await page.click('dialog button:text("Fit")');
+  await page.waitForFunction(() => /Fitted to your history|Not enough review history/.test(document.body.textContent), null, { timeout: 15000 });
+  check(true, 'fit to my history runs');
+  await page.waitForTimeout(600);
   // by opening
   const opts = await page.$$eval('#st-recall-opening option', (o) => o.map((x) => x.textContent));
   check(JSON.stringify(opts) === '["All openings","Caro"]', 'opening picker: ' + JSON.stringify(opts));
   await page.selectOption('#st-recall-opening', { label: 'Caro' });
   await page.waitForFunction(() => document.querySelector('#st-recall-opening')?.value !== '');
   check((await rc(5, '.st-rc-pct')) === '98%', 'Caro on its own: the same reviews');
+  await page.waitForTimeout(400);
   if (SHOTS) await page.locator('#st-recall').screenshot({ path: `${SHOTS}/recall-opening.png` });
   await page.selectOption('#st-recall-opening', '');
   await page.waitForFunction(() => document.querySelector('#st-recall-opening')?.value === '');

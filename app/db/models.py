@@ -9,6 +9,7 @@ move_attempts (every move tried during it, including the wrong move actually pla
 from datetime import date, datetime
 
 from sqlalchemy import (
+    SmallInteger,
     BigInteger,
     Boolean,
     CheckConstraint,
@@ -73,6 +74,10 @@ class Line(Base):
     opening_id: Mapped[int] = mapped_column(ForeignKey("openings.id", ondelete="CASCADE"))
     created_on: Mapped[date] = mapped_column(Date, server_default=func.current_date())
     next_review_on: Mapped[date] = mapped_column(Date, server_default=func.current_date())
+    # FSRS memory (app/core/srs.py): null until the line's first counted review
+    srs_stability: Mapped[float | None]
+    srs_difficulty: Mapped[float | None]
+    srs_reviewed_on: Mapped[date | None] = mapped_column(Date)
     # Bookmark: set when starred; the optional note belongs to the bookmark.
     bookmarked_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     bookmark_note: Mapped[str | None] = mapped_column(Text)
@@ -151,6 +156,12 @@ class LineReview(Base):
     streak: Mapped[int] = mapped_column(server_default="0")
     stage_before: Mapped[int] = mapped_column(server_default="0")
     kind: Mapped[str] = mapped_column(String(10), server_default="due")
+    # FSRS, for reviews that counted: the rating, the predicted chance of a perfect run
+    # beforehand (null for a line's first), and the memory after
+    rating: Mapped[int | None] = mapped_column(SmallInteger)
+    recall: Mapped[float | None]
+    stability: Mapped[float | None]
+    difficulty: Mapped[float | None]
 
     attempts: Mapped[list["MoveAttempt"]] = relationship(
         back_populates="review", order_by="MoveAttempt.id", passive_deletes=True

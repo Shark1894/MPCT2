@@ -130,18 +130,10 @@ export function axisTop(maxSeconds) {
 
 // ---- recall by stage (opening lines' due reviews, from GET /api/recall) ----
 
-/**
- * One wrong move fails a whole line, so the share of lines that should come back right depends on
- * how long they are: each of your moves remembered PER_MOVE.low–high of the time.
- */
-export const PER_MOVE = { low: 0.95, high: 0.98 };
 export const RECALL_MIN_REVIEWS = 20; // fewer than this and the rate means little
-
-/** Target share of lines right for lines with `yourMoves` of your moves on average: {low, high} (0-1). */
-export function lineTarget(yourMoves) {
-  const n = Math.max(1, Number(yourMoves) || 1);
-  return { low: PER_MOVE.low ** n, high: PER_MOVE.high ** n };
-}
+export const RECALL_TOLERANCE = 0.05; // actual within this of FSRS's prediction: as predicted
+export const RETENTIONS = [0.8, 0.85, 0.9, 0.95];
+export const MAX_WAITS = [30, 60, 90, 180, 365];
 
 export const RECALL_PERIODS = [
   { id: '90', label: '90 days', days: 90 },
@@ -156,20 +148,27 @@ export function waitText(days) {
 }
 
 /**
- * What a stage's numbers say about its wait. Stage 0 is a line's first review (no wait).
- * The target comes from the lines' length (lineTarget).
- * → {rate (0-1 or null), target?, verdict: 'none'|'few'|'first'|'short'|'right'|'long', text}
+ * What a stage's numbers say: how the reviews FSRS predicted went, against its prediction.
+ * Stage 0 is a line's first review (nothing to predict from).
+ * → {rate (all its reviews, 0-1 or null), predicted, actual (the predicted ones), verdict:
+ *    'none'|'first'|'few'|'low'|'right'|'high', text}
  */
 export function recallVerdict(row) {
   const rate = row.reviews ? row.correct / row.reviews : null;
-  if (!row.reviews) return { rate, verdict: 'none', text: 'No reviews yet' };
-  if (row.stage === 0) return { rate, verdict: 'first', text: 'First go at new lines' };
-  if (row.reviews < RECALL_MIN_REVIEWS) return { rate, verdict: 'few', text: `Too few to tell (under ${RECALL_MIN_REVIEWS})` };
-  const target = lineTarget(row.your_moves);
-  if (rate > target.high) return { rate, target, verdict: 'short', text: 'Could wait longer' };
-  if (rate < target.low) return { rate, target, verdict: 'long', text: 'Wait may be too long' };
-  return { rate, target, verdict: 'right', text: 'About right' };
+  const predicted = row.predicted ?? null;
+  const actual = row.predicted_reviews ? row.predicted_correct / row.predicted_reviews : null;
+  const base = { rate, predicted, actual };
+  if (!row.reviews) return { ...base, verdict: 'none', text: 'No reviews yet' };
+  if (row.stage === 0) return { ...base, verdict: 'first', text: 'First go at new lines' };
+  if ((row.predicted_reviews ?? 0) < RECALL_MIN_REVIEWS) return { ...base, verdict: 'few', text: `Too few to tell (under ${RECALL_MIN_REVIEWS})` };
+  if (actual < predicted - RECALL_TOLERANCE) return { ...base, verdict: 'low', text: 'Lower than predicted' };
+  if (actual > predicted + RECALL_TOLERANCE) return { ...base, verdict: 'high', text: 'Higher than predicted' };
+  return { ...base, verdict: 'right', text: 'As predicted' };
 }
+
+/** What a stage label means: how long FSRS expects the line to stay remembered (to 90%). */
+export const STAGE_RANGES = ['new / under a day', '1–3 days', '3–7 days', '1–2 weeks', '2–4 weeks', '1–2 months', '2 months +'];
+export const stageRange = (stage) => STAGE_RANGES[Math.min(Math.max(stage, 0), STAGE_RANGES.length - 1)];
 
 /** Whole percentage, or an en dash for nothing. */
 export const pct = (rate) => (rate == null ? '–' : `${Math.round(rate * 100)}%`);

@@ -151,6 +151,10 @@ export const api = {
   endgameAttempt: (body) => request('POST', '/endgames/attempts', { body }),
   endgameStats: () => request('GET', '/endgames/stats'),
   timeSpent: (tz) => request('GET', '/time', { params: { tz } }),
+  srs: () => request('GET', '/srs'),
+  updateSrs: (body) => request('PATCH', '/srs', { body }),
+  refitSrs: () => request('POST', '/srs/refit'),
+  resetSrs: () => request('POST', '/srs/reset'),
   recall: (days = null, { openingId = null, tagId = null } = {}) =>
     request('GET', '/recall', { params: { ...(days ? { days } : {}), ...(openingId ? { opening_id: openingId } : {}), ...(openingId && tagId ? { tag_id: tagId } : {}) } }),
   woodpeckerTimes: (courseId, set = null) => request('GET', `/courses/${courseId}/woodpecker/times${set ? `?set=${set}` : ''}`),

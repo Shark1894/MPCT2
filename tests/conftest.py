@@ -62,6 +62,13 @@ def count(db, table: str) -> int:
 
 
 def make_due(db, line_id: int) -> None:
-    """Make a line due today, so the next review moves its schedule (early reviews don't)."""
+    """Make a line due today, as if its wait had passed: the last review moves back by the days
+    left, so FSRS sees the real gap (early reviews don't move the schedule)."""
     with db.begin() as conn:
-        conn.execute(text("UPDATE lines SET next_review_on = CURRENT_DATE WHERE id = :id"), {"id": line_id})
+        conn.execute(
+            text(
+                "UPDATE lines SET srs_reviewed_on = srs_reviewed_on - GREATEST(next_review_on - CURRENT_DATE, 0),"
+                " next_review_on = LEAST(next_review_on, CURRENT_DATE) WHERE id = :id"
+            ),
+            {"id": line_id},
+        )

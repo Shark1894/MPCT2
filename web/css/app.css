@@ -5776,7 +5776,6 @@ button.wp-cell:hover {
   height: 10px;
   border-radius: 5px;
   background: var(--surface-2);
-  overflow: hidden;
 }
 .st-rc-band {
   position: absolute;
@@ -5784,6 +5783,26 @@ button.wp-cell:hover {
   bottom: 0;
   background: color-mix(in srgb, var(--text-dim) 30%, transparent);
 }
+.st-rc-tick {
+  position: absolute;
+  top: -2px;
+  bottom: -2px;
+  width: 2px;
+  margin-left: -1px;
+  background: var(--text);
+  border-radius: 1px;
+}
+.st-srs {
+  margin-top: 14px;
+  padding-top: 12px;
+  border-top: 1px solid var(--border);
+}
+.st-srs-h { margin: 0 0 8px; font-size: 14px; }
+.st-srs-row { display: flex; flex-wrap: wrap; gap: 12px; }
+.st-srs-field { display: flex; flex-direction: column; gap: 2px; font-size: 13px; }
+.st-srs-field select { width: auto; min-height: 32px; }
+.st-srs-status { margin: 8px 0 6px; font-size: 12px; }
+.st-srs-actions { display: flex; gap: 8px; flex-wrap: wrap; }
 .st-rc-fill {
   position: absolute;
   left: 0;

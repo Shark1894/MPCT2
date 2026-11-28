@@ -203,6 +203,9 @@ def copy_opening(s: Session, opening_id: int, repertoire_id: int, name: str | No
                 "opening_id": new.id,
                 "created_on": ln.created_on,
                 "next_review_on": ln.next_review_on,
+                "srs_stability": ln.srs_stability,
+                "srs_difficulty": ln.srs_difficulty,
+                "srs_reviewed_on": ln.srs_reviewed_on,
                 "bookmarked_at": ln.bookmarked_at,
                 "bookmark_note": ln.bookmark_note,
             }
@@ -247,6 +250,10 @@ def copy_opening(s: Session, opening_id: int, repertoire_id: int, name: str | No
                 "streak": r.streak,
                 "stage_before": r.stage_before,
                 "kind": r.kind,
+                "rating": r.rating,
+                "recall": r.recall,
+                "stability": r.stability,
+                "difficulty": r.difficulty,
             }
             for r in reviews
         ],

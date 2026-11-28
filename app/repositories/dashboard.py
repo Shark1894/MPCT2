@@ -95,6 +95,7 @@ def reset_line(s: Session, line_id: int) -> None:
         raise NotFound(f"Line {line_id} not found")
     s.execute(delete(LineReview).where(LineReview.line_id == line_id))  # move attempts cascade
     line.next_review_on = date.today()
+    line.srs_stability = line.srs_difficulty = line.srs_reviewed_on = None
     s.flush()
 
 
@@ -103,7 +104,7 @@ def reset_opening(s: Session, opening_id: int) -> int:
     get_opening(s, opening_id)
     line_ids = select(Line.id).where(Line.opening_id == opening_id)
     s.execute(delete(LineReview).where(LineReview.line_id.in_(line_ids)))
-    result = s.execute(update(Line).where(Line.opening_id == opening_id).values(next_review_on=date.today()))
+    result = s.execute(update(Line).where(Line.opening_id == opening_id).values(next_review_on=date.today(), srs_stability=None, srs_difficulty=None, srs_reviewed_on=None))
     return result.rowcount
 
 

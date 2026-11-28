@@ -67,6 +67,9 @@ class RecallStage(BaseModel):
     correct: int
     median_gap_days: float | None  # actual days since the previous review (None for stage 0)
     your_moves: float | None  # average number of your moves in the lines reviewed
+    predicted: float | None  # FSRS's average predicted chance of a perfect run (reviews that had one)
+    predicted_reviews: int
+    predicted_correct: int  # of those, how many were right
 
 
 class RecallCount(BaseModel):

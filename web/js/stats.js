@@ -7,9 +7,9 @@ import { api } from './api.js';
 import { drillById } from './endgame-core.js';
 import { button, el } from './dom.js';
 import {
-  CATEGORIES, ACTIVITIES, PERIODS, PER_MOVE, RECALL_PERIODS, axisTop, lineTarget, daily, duration, pct, recallVerdict, share, summarize, waitText,
+  CATEGORIES, ACTIVITIES, MAX_WAITS, PERIODS, RECALL_PERIODS, RETENTIONS, axisTop, stageRange, daily, duration, pct, recallVerdict, share, summarize, waitText,
 } from './stats-core.js';
-import { fillTagSelect, store, toast } from './ui.js';
+import { confirmDialog, fillTagSelect, store, toast } from './ui.js';
 
 const $ = (id) => document.getElementById(id);
 const CAT = Object.fromEntries(CATEGORIES.map((c) => [c.id, c]));
@@ -39,7 +39,7 @@ export class StatsView {
   async refresh() {
     await this.flush?.();
     const tz = Intl.DateTimeFormat().resolvedOptions().timeZone || 'UTC';
-    const [time, recall] = await Promise.allSettled([api.timeSpent(tz), this._fetchRecall(), this._loadOpenings()]);
+    const [time, recall] = await Promise.allSettled([api.timeSpent(tz), this._fetchRecall(), this._loadOpenings(), this._loadSrs()]);
     if (time.status === 'rejected') toast(time.reason.message, 'error');
     this.data = time.status === 'fulfilled' ? time.value : null;
     this.recall = recall.status === 'fulfilled' ? recall.value : null;
@@ -50,6 +50,14 @@ export class StatsView {
     const days = RECALL_PERIODS.find((p) => p.id === store.get('recallPeriod', 'all'))?.days ?? null;
     const scope = store.get('recallScope', {});
     return api.recall(days, { openingId: scope.opening ?? null, tagId: scope.tag ?? null });
+  }
+
+  async _loadSrs() {
+    try {
+      this.srs = await api.srs();
+    } catch {
+      this.srs = null;
+    }
   }
 
   /** Every opening (all repertoires) for the recall card's picker, and the chosen one's branches. */
@@ -159,15 +167,15 @@ export class StatsView {
     card.setAttribute('aria-labelledby', 'st-recall-h');
     const head = el('div', 'st-head');
     const title = el('div', 'st-title');
-    const h = el('h3', 'dash-h st-h', 'Opening recall by stage');
+    const h = el('h3', 'dash-h st-h', 'Opening recall');
     h.id = 'st-recall-h';
     title.append(
       h,
       el(
         'p',
         'meta st-sub',
-        'Due reviews of your repertoire lines, by the stage the line was at. One wrong move fails a line, so the target (shaded) depends on how long your lines are: ' +
-          `about what you’d get remembering each of your moves ${pct(PER_MOVE.low)}–${pct(PER_MOVE.high)} of the time. Above it the waits could be longer; below it they’re too long.`,
+        'How your due line reviews went, by the stage the line was at, against FSRS’s prediction (the tick): its chance of you playing the line perfectly when it came up. ' +
+          'It schedules each line for when that chance falls to your target. If you’re often well below it, fit it to your history (below).',
       ),
     );
     const period = store.get('recallPeriod', 'all');
@@ -208,29 +216,26 @@ export class StatsView {
       const li = el('li', `st-rc-row v-${v.verdict}`);
       li.dataset.stage = String(x.stage);
       const name = el('div', 'st-rc-name');
-      name.append(el('span', '', `Stage ${x.stage}`), el('span', 'meta', waitText(x.wait_days)));
+      name.append(el('span', '', `Stage ${x.stage}`), el('span', 'meta', stageRange(x.stage)));
       const meter = el('div', 'st-rc-meter');
-      const target = x.reviews && x.stage > 0 ? lineTarget(x.your_moves) : null; // shown even when there are too few to judge
-      if (target) {
-        const band = el('span', 'st-rc-band');
-        band.style.left = `${target.low * 100}%`;
-        band.style.width = `${(target.high - target.low) * 100}%`;
-        meter.appendChild(band);
-      }
       if (v.rate != null) {
         const fill = el('span', 'st-rc-fill');
         fill.style.width = `${v.rate * 100}%`;
         meter.appendChild(fill);
       }
+      if (v.predicted != null && x.stage > 0) {
+        const tick = el('span', 'st-rc-tick');
+        tick.style.left = `${v.predicted * 100}%`;
+        meter.appendChild(tick);
+      }
       const rate = el('div', 'st-rc-rate');
       rate.append(el('span', 'st-rc-pct', pct(v.rate)), el('span', 'meta', x.reviews ? `${x.correct}/${x.reviews}` : ''));
       const gap = x.median_gap_days == null ? '' : `typically ${x.median_gap_days} ${x.median_gap_days === 1 ? 'day' : 'days'} since the last review`;
-      const n = Math.max(1, Math.round(x.your_moves ?? 1));
-      const aim = target ? `aim ${pct(target.low)}–${pct(target.high)} for lines of ~${n} of your ${n === 1 ? 'move' : 'moves'}` : '';
+      const pred = v.predicted != null && x.stage > 0 ? `predicted ${pct(v.predicted)}` : '';
       const verdict = el('div', 'st-rc-verdict');
-      verdict.append(el('span', '', v.text), el('span', 'meta', [aim, gap].filter(Boolean).join(' · ')));
+      verdict.append(el('span', '', v.text), el('span', 'meta', [pred, gap].filter(Boolean).join(' · ')));
       li.append(name, meter, rate, verdict);
-      li.title = `Stage ${x.stage} (${waitText(x.wait_days)}): ${x.reviews ? `${x.correct} of ${x.reviews} right (${pct(v.rate)})` : 'no reviews'}${aim ? `, ${aim}` : ''}${gap ? `, ${gap}` : ''}. ${v.text}.`;
+      li.title = `Stage ${x.stage} (${stageRange(x.stage)}): ${x.reviews ? `${x.correct} of ${x.reviews} right (${pct(v.rate)})` : 'no reviews'}${pred ? `, ${pred}` : ''}${gap ? `, ${gap}` : ''}. ${v.text}.`;
       li.tabIndex = 0;
       li.setAttribute('aria-label', li.title);
       list.appendChild(li);
@@ -240,24 +245,24 @@ export class StatsView {
     const extra = [];
     if (r.relearn.reviews) extra.push(`Relearning straight after a mistake: ${pct(r.relearn.correct / r.relearn.reviews)} right (${r.relearn.correct}/${r.relearn.reviews}).`);
     if (r.early.reviews) extra.push(`${r.early.reviews} early ${r.early.reviews === 1 ? 'review' : 'reviews'} (before the line was due) not counted above.`);
-    extra.push('A mistake drops a line two stages; puzzles from your games use the same schedule but aren’t counted here.');
+    extra.push('Stages are labels for how long FSRS expects a line to stay remembered (stage 4: 2–4 weeks). Puzzles from your games and missed deviations keep the old ladder and aren’t counted here.');
     card.appendChild(el('p', 'meta st-note', extra.join(' ')));
 
     const det = el('details', 'st-table');
     det.appendChild(el('summary', '', 'Show as a table'));
     const table = el('table', 'st-tbl');
     const thead = el('tr');
-    thead.append(el('th', '', 'Stage'), el('th', '', 'Wait'), el('th', 'num', 'Reviews'), el('th', 'num', 'Right'), el('th', 'num', 'Target'), el('th', 'num', 'Typical gap'), el('th', '', 'Verdict'));
+    thead.append(el('th', '', 'Stage'), el('th', '', 'Stays remembered'), el('th', 'num', 'Reviews'), el('th', 'num', 'Right'), el('th', 'num', 'Predicted'), el('th', 'num', 'Typical gap'), el('th', '', 'Verdict'));
     table.appendChild(thead);
     for (const x of r.stages) {
       const v = recallVerdict(x);
       const tr = el('tr');
       tr.append(
         el('td', '', String(x.stage)),
-        el('td', '', waitText(x.wait_days)),
+        el('td', '', stageRange(x.stage)),
         el('td', 'num', String(x.reviews)),
         el('td', 'num', pct(v.rate)),
-        el('td', 'num', v.target ? `${pct(v.target.low)}–${pct(v.target.high)}` : ''),
+        el('td', 'num', v.predicted != null && x.stage > 0 ? pct(v.predicted) : ''),
         el('td', 'num', x.median_gap_days == null ? '' : `${x.median_gap_days} d`),
         el('td', '', v.text),
       );
@@ -265,7 +270,95 @@ export class StatsView {
     }
     det.appendChild(table);
     card.appendChild(det);
+    card.appendChild(this._srsBox());
     return card;
+  }
+
+  /** Scheduling settings: target, longest wait, fit to my history. */
+  _srsBox() {
+    const box = el('div', 'st-srs');
+    box.id = 'st-srs';
+    const s = this.srs;
+    if (!s) return box;
+    box.appendChild(el('h4', 'st-srs-h', 'Scheduling (FSRS)'));
+    const row = el('div', 'st-srs-row');
+    const field = (label, id, options, value, onChange) => {
+      const wrap = el('label', 'st-srs-field');
+      wrap.append(el('span', 'meta', label));
+      const sel = el('select');
+      sel.id = id;
+      for (const [v, text] of options) sel.appendChild(new Option(text, String(v)));
+      sel.value = String(value);
+      sel.addEventListener('change', () => onChange(sel.value));
+      wrap.appendChild(sel);
+      return wrap;
+    };
+    const retentions = RETENTIONS.includes(s.retention) ? RETENTIONS : [...RETENTIONS, s.retention].sort();
+    const waits = MAX_WAITS.includes(s.max_interval) ? MAX_WAITS : [...MAX_WAITS, s.max_interval].sort((a, b) => a - b);
+    row.append(
+      field('Target', 'st-srs-retention', retentions.map((r) => [r, `${Math.round(r * 100)}% of lines right`]), s.retention, (v) =>
+        this._srsChange({ retention: Number(v) }, 'Target changed: every line’s next review has been worked out again.'),
+      ),
+      field('Longest wait', 'st-srs-wait', waits.map((d) => [d, d >= 365 ? `${Math.round(d / 365)} year` : d >= 30 ? `${Math.round(d / 30)} months` : `${d} days`]), s.max_interval, (v) =>
+        this._srsChange({ max_interval: Number(v) }, 'Longest wait changed: every line’s next review has been worked out again.'),
+      ),
+    );
+    box.appendChild(row);
+    const status = el(
+      'p',
+      'meta st-srs-status',
+      s.fitted
+        ? `Fitted to your history on ${new Date(s.fitted_at).toLocaleDateString()} (${s.fitted_reviews} reviews; ${s.reviews} now).`
+        : `Using FSRS’s default settings (from millions of flashcard reviews). ${s.reviews} of your reviews count so far.`,
+    );
+    const actions = el('div', 'st-srs-actions');
+    const fit = button(s.fitted ? 'Fit again to my history' : 'Fit to my history', 'small primary', () => this._srsFit());
+    fit.id = 'st-srs-fit';
+    actions.appendChild(fit);
+    if (s.fitted) {
+      const reset = button('Back to defaults', 'small', () => this._srsReset());
+      reset.id = 'st-srs-reset';
+      actions.appendChild(reset);
+    }
+    box.append(status, actions);
+    return box;
+  }
+
+  async _srsChange(body, message) {
+    try {
+      this.srs = await api.updateSrs(body);
+      this.recall = await this._fetchRecall();
+      toast(message);
+    } catch (err) {
+      toast(err.message, 'error');
+    }
+    this.el.querySelector('#st-recall')?.replaceWith(this._recallCard());
+  }
+
+  async _srsFit() {
+    const ok = await confirmDialog(
+      'Fit FSRS to your history?',
+      'It learns how quickly you forget lines from your reviews so far, then works out every line’s next review again. Some lines will move earlier, others later. You can go back to the defaults.',
+      'Fit',
+    );
+    if (!ok) return;
+    try {
+      this.srs = await api.refitSrs();
+      toast('Fitted to your history. Next reviews updated.');
+    } catch (err) {
+      toast(err.message, 'error');
+    }
+    this.el.querySelector('#st-recall')?.replaceWith(this._recallCard());
+  }
+
+  async _srsReset() {
+    try {
+      this.srs = await api.resetSrs();
+      toast('Back to FSRS’s default settings. Next reviews updated.');
+    } catch (err) {
+      toast(err.message, 'error');
+    }
+    this.el.querySelector('#st-recall')?.replaceWith(this._recallCard());
   }
 
   /** The period's total and its split by category: one bar plus a legend with times and shares. */

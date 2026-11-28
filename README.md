@@ -54,6 +54,7 @@ The full plan, decisions and data model are in the project's
 | — | Spaced repetition: a mistake drops a line two stages instead of resetting it; Stats tab recall by stage | Done |
 | — | Training: good-move-but-not-your-line message, transpositions into your other lines, moves you keep playing instead | Done |
 | — | Deviation drill: the app plays your lines and sometimes leaves your repertoire; Dashboard › Deviations | Done |
+| — | FSRS scheduling for lines (target recall, longest wait, fit to your history); recall card: predicted vs actual | Done |
 
 ## Using the board
 
@@ -228,13 +229,26 @@ API: `GET/POST /api/openings/{id}/tags` (`{"name", "fen"}`), `PATCH/DELETE /api/
   they come back, and stay visible for that line for the rest of the session, including retries.
 - Wrong move: it snaps back. After 2 wrong tries on a move the piece to move is highlighted; after 3 the move is
   shown as an arrow.
-- Each line sits at a **stage** 0–6 (the API and database still call it `streak`). A due line with no mistakes
-  goes up a stage; the next review after stage 0–6 is 0, 1, 3, 7, 14, 30, 60 days (capped at 60).
-- A mistake drops the line **two stages** (not below 0) and makes it due again today, to relearn it. Relearning
-  (the last real review was a mistake): get it right and it keeps the dropped stage (at least 1) with that stage's
-  wait; another mistake drops it no further. E.g. stage 6 missed → stage 4, put right → back in 14 days.
-- **Retry** after a failed line is that relearning review: get it right and it counts as correct (stage 0 → 1, due
-  tomorrow at the bottom; stage 4 → 14 days); a mistake keeps it due today. The session summary counts the line as correct. Retrying a line you got right
+- Lines are scheduled with **FSRS** (Free Spaced Repetition Scheduler, `fsrs-rs-python`; `app/core/srs.py`). Each
+  line has a memory state: **stability** (days until the chance of playing it perfectly falls to 90%) and
+  **difficulty**. A review is rated **Good** (clean) or **Again** (any mistake; hints only come after wrong tries,
+  so Hard isn't used); FSRS updates the state from the rating and the days since the last review, and the line is
+  due when its predicted chance falls to your **target** (default 90% of lines right), capped at the **longest
+  wait** (default 60 days). After a mistake the line is due again today; FSRS takes same-day reviews into account.
+- Clean early reviews (not due yet), clean partial reviews, practice runs and transpositions don't change the
+  memory or the schedule; mistakes in early and partial reviews count.
+- **Stages** 0–6 are labels for the screens that use them (comments hidden from stage 2, Mastered from 5, Progress
+  rows): the largest old ladder wait (0, 1, 3, 7, 14, 30, 60 days) no longer than the line's stability, so stage 4
+  means it should stay remembered 2–4 weeks. The API and database still call it `streak`.
+- Each counted review stores its rating, FSRS's predicted chance beforehand (`line_reviews.recall`) and the memory
+  after. Migration f6b8d0e2a4c7 worked these out from the history with FSRS's defaults, which also reset every
+  reviewed line's next review date. Puzzles from your games and missed deviations still use the old stage ladder
+  (`app/core/scheduling.py`).
+- Stats › Opening recall › **Scheduling**: target (80/85/90/95%), longest wait (1–12 months), **Fit to my history**
+  (fits FSRS's 21 parameters to your counted reviews, then works out every line's next review again) and **Back to
+  defaults**. Settings live in `app_settings` key `srs`; `GET|PATCH /api/srs`, `POST /api/srs/refit`, `/reset`.
+- **Retry** after a failed line is that relearning review: get it right and it counts as correct, and FSRS sets
+  a short wait (usually tomorrow); a mistake keeps it due today. The session summary counts the line as correct. Retrying a line you got right
   is practice: recorded, but doesn't change the schedule. Stopping half-way records nothing.
 - Every move tried is stored (`move_attempts`), including the wrong move actually played.
 - **Good move, but not your line**: after a wrong move the engine (in the browser) checks it. If it gives away less
@@ -830,16 +844,12 @@ time) split by category — **openings**, **tactics**, **endgames**, **strategy*
 **analysis** — the last 30 days as stacked bars (hover a day for its split, or show them as a
 table), and a breakdown by activity with the openings, courses and drills you spent it on.
 
-**Opening recall by stage** (below the time) checks the spaced-repetition waits against your own results: for each
-stage, the share of that stage's **due** line reviews that came back right, the typical actual gap since the line's
-previous review, and a verdict against a target band (shaded). One wrong move fails a whole line, so the band depends
-on how long the lines are: what you'd get remembering each of your moves 95–98% of the time (lines with ~8 of your
-moves: 66–85%). Above it the wait could be longer, below it the wait is too long, under 20 reviews too few to tell;
-stage 0 is the first go at new lines. Pick an opening (and one of its branches) to see it on its own. Early
-reviews, relearning reviews (summarised underneath) and practice don't count. 90 days / All time (remembered in
-`recallPeriod`, scope in `recallScope`); a table view. `GET /api/recall?days=&opening_id=&tag_id=` from `line_reviews.stage_before`/`kind` (migration
-d4f6a8c0e2b4 works them out for past reviews and caps old streaks above 6). Puzzles from your games use the same
-schedule but have no review history, so they aren't counted.
+**Opening recall** (below the time) checks FSRS against your results: for each stage, how many of that stage's
+**due** line reviews came back right, FSRS's average predicted chance for them (a tick on the bar), the typical
+actual gap since the line's previous review, and a verdict: **as predicted** (within 5 points), **lower** or
+**higher than predicted**, under 20 reviews too few to tell; stage 0 is the first go at new lines. Early reviews,
+relearning reviews (summarised underneath) and practice don't count. Opening and branch pickers (`recallScope`),
+90 days / All time (`recallPeriod`), a table view, and the Scheduling settings. `GET /api/recall?days=&opening_id=&tag_id=`.
 
 Time counts while the app is visible and you've clicked, typed, scrolled or moved the mouse in
 the last **2 minutes**; a hidden tab or an idle one isn't counted. What counts as what:
