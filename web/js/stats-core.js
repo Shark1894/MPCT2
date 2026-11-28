@@ -130,9 +130,18 @@ export function axisTop(maxSeconds) {
 
 // ---- recall by stage (opening lines' due reviews, from GET /api/recall) ----
 
-/** Share of due reviews that should come back right: below it the wait is too long, above it longer waits would do. */
-export const RECALL_TARGET = { low: 0.85, high: 0.95 };
+/**
+ * One wrong move fails a whole line, so the share of lines that should come back right depends on
+ * how long they are: each of your moves remembered PER_MOVE.low–high of the time.
+ */
+export const PER_MOVE = { low: 0.95, high: 0.98 };
 export const RECALL_MIN_REVIEWS = 20; // fewer than this and the rate means little
+
+/** Target share of lines right for lines with `yourMoves` of your moves on average: {low, high} (0-1). */
+export function lineTarget(yourMoves) {
+  const n = Math.max(1, Number(yourMoves) || 1);
+  return { low: PER_MOVE.low ** n, high: PER_MOVE.high ** n };
+}
 
 export const RECALL_PERIODS = [
   { id: '90', label: '90 days', days: 90 },
@@ -148,16 +157,18 @@ export function waitText(days) {
 
 /**
  * What a stage's numbers say about its wait. Stage 0 is a line's first review (no wait).
- * → {rate (0-1 or null), verdict: 'none'|'few'|'first'|'short'|'right'|'long', text}
+ * The target comes from the lines' length (lineTarget).
+ * → {rate (0-1 or null), target?, verdict: 'none'|'few'|'first'|'short'|'right'|'long', text}
  */
 export function recallVerdict(row) {
   const rate = row.reviews ? row.correct / row.reviews : null;
   if (!row.reviews) return { rate, verdict: 'none', text: 'No reviews yet' };
   if (row.stage === 0) return { rate, verdict: 'first', text: 'First go at new lines' };
   if (row.reviews < RECALL_MIN_REVIEWS) return { rate, verdict: 'few', text: `Too few to tell (under ${RECALL_MIN_REVIEWS})` };
-  if (rate > RECALL_TARGET.high) return { rate, verdict: 'short', text: 'Could wait longer' };
-  if (rate < RECALL_TARGET.low) return { rate, verdict: 'long', text: 'Wait may be too long' };
-  return { rate, verdict: 'right', text: 'About right' };
+  const target = lineTarget(row.your_moves);
+  if (rate > target.high) return { rate, target, verdict: 'short', text: 'Could wait longer' };
+  if (rate < target.low) return { rate, target, verdict: 'long', text: 'Wait may be too long' };
+  return { rate, target, verdict: 'right', text: 'About right' };
 }
 
 /** Whole percentage, or an en dash for nothing. */

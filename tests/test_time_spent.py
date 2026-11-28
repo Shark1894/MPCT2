@@ -115,3 +115,37 @@ def test_recall_by_stage_counts_due_reviews_only(client, db):
     assert [(x["stage"], x["reviews"]) for x in recent["stages"] if x["reviews"]] == [(1, 1)]
     assert recent["relearn"]["reviews"] == 0
     assert client.get("/api/recall", params={"days": 0}).status_code == 422
+
+
+def test_recall_by_opening_and_branch_with_line_length(client, db):
+    from datetime import date, timedelta
+
+    from sqlalchemy import text
+
+    rep = client.post("/api/repertoires", json={"name": "R"}).json()
+    caro = client.post(f"/api/repertoires/{rep['id']}/openings", json={"name": "Caro", "color": "black"}).json()
+    ruy = client.post(f"/api/repertoires/{rep['id']}/openings", json={"name": "Ruy", "color": "white"}).json()
+    adv = client.post(f"/api/openings/{caro['id']}/lines", json={"moves": ["e2e4", "c7c6", "d2d4", "d7d5", "e4e5", "c8f5"]}).json()["line_id"]
+    cls = client.post(f"/api/openings/{caro['id']}/lines", json={"moves": ["e2e4", "c7c6", "d2d4", "d7d5", "b1c3"]}).json()["line_id"]
+    r1 = client.post(f"/api/openings/{ruy['id']}/lines", json={"moves": ["e2e4", "e7e5", "g1f3"]}).json()["line_id"]
+    tag = client.post(
+        f"/api/openings/{caro['id']}/tags",
+        json={"name": "Advance", "fen": "rnbqkbnr/pp2pppp/2p5/3pP3/3P4/8/PPP2PPP/RNBQKBNR b KQkq - 0 3"},
+    ).json()
+    d = date.today()
+    with db.begin() as conn:
+        for line, correct in [(adv, True), (adv, False), (cls, True), (r1, True)]:
+            conn.execute(
+                text("INSERT INTO line_reviews (line_id, reviewed_at, correct, streak, stage_before, kind) VALUES (:l, :t, :c, 2, 1, 'due')"),
+                {"l": line, "t": d - timedelta(days=1), "c": correct},
+            )
+    stage1 = lambda **p: client.get("/api/recall", params=p).json()["stages"][1]  # noqa: E731
+    a = stage1()
+    assert (a["reviews"], a["correct"]) == (4, 3)
+    assert a["your_moves"] == round((3 + 3 + 2 + 2) / 4, 1)  # Advance: 3 of yours, Classical 2, Ruy 2
+    c = stage1(opening_id=caro["id"])
+    assert (c["reviews"], c["correct"], c["your_moves"]) == (3, 2, round(8 / 3, 1))
+    b = stage1(opening_id=caro["id"], tag_id=tag["id"])
+    assert (b["reviews"], b["correct"], b["your_moves"]) == (2, 1, 3.0)
+    assert stage1(opening_id=ruy["id"])["reviews"] == 1
+    assert client.get("/api/recall", params={"opening_id": 999}).status_code == 404

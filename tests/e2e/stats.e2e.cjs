@@ -117,8 +117,10 @@ const rows = (p) => p.evaluate(() => fetch('/api/time?tz=UTC').then((r) => r.jso
   await page.click('.tr-chip-btn[data-recall="all"]');
   await page.waitForSelector('.st-rc-row[data-stage="5"]');
   const rc = async (stage, sel) => (await page.textContent(`.st-rc-row[data-stage="${stage}"] ${sel}`)).trim();
-  check((await rc(5, '.st-rc-pct')) === '98%' && (await rc(5, '.st-rc-verdict')).startsWith('Could wait longer'), 'stage 5 at 98%: could wait longer');
+  // the seeded line has no moves, so its target is for 1-move lines (95-98%)
+  check((await rc(5, '.st-rc-pct')) === '98%' && (await rc(5, '.st-rc-verdict')).startsWith('About right'), 'stage 5 at 98%: about right for short lines');
   check((await rc(2, '.st-rc-pct')) === '80%' && (await rc(2, '.st-rc-verdict')).startsWith('Wait may be too long'), 'stage 2 at 80%: wait too long');
+  check((await rc(5, '.st-rc-verdict')).includes('aim 95%–98%'), 'the target is shown: ' + (await rc(5, '.st-rc-verdict')));
   check((await rc(1, '.st-rc-verdict')).startsWith('Too few'), 'stage 1 with 5 reviews: too few to tell');
   check((await rc(0, '.st-rc-verdict')).startsWith('First go'), 'stage 0 is the first go at new lines');
   check((await rc(3, '.st-rc-rate')).includes('1/1'), 'all time includes the old stage 3 review');
@@ -128,6 +130,16 @@ const rows = (p) => p.evaluate(() => fetch('/api/time?tz=UTC').then((r) => r.jso
   await page.waitForFunction(() => document.querySelector('.tr-chip-btn[data-recall="90"]')?.getAttribute('aria-pressed') === 'true');
   check((await rc(3, '.st-rc-pct')) === '–', '90 days leaves the old review out');
   check((await page.locator('#st-recall .st-tbl tr').count()) === 8, 'recall as a table: a row per stage');
+  // by opening
+  const opts = await page.$$eval('#st-recall-opening option', (o) => o.map((x) => x.textContent));
+  check(JSON.stringify(opts) === '["All openings","Caro"]', 'opening picker: ' + JSON.stringify(opts));
+  await page.selectOption('#st-recall-opening', { label: 'Caro' });
+  await page.waitForFunction(() => document.querySelector('#st-recall-opening')?.value !== '');
+  check((await rc(5, '.st-rc-pct')) === '98%', 'Caro on its own: the same reviews');
+  if (SHOTS) await page.locator('#st-recall').screenshot({ path: `${SHOTS}/recall-opening.png` });
+  await page.selectOption('#st-recall-opening', '');
+  await page.waitForFunction(() => document.querySelector('#st-recall-opening')?.value === '');
+  await page.waitForTimeout(300);
   if (SHOTS) await page.locator('#st-recall').screenshot({ path: `${SHOTS}/recall.png` });
   await page.setViewportSize({ width: 390, height: 900 });
   if (SHOTS) await page.locator('#st-recall').screenshot({ path: `${SHOTS}/recall-phone.png` });

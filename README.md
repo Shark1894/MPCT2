@@ -832,10 +832,12 @@ table), and a breakdown by activity with the openings, courses and drills you sp
 
 **Opening recall by stage** (below the time) checks the spaced-repetition waits against your own results: for each
 stage, the share of that stage's **due** line reviews that came back right, the typical actual gap since the line's
-previous review, and a verdict against the target band **85–95%** (shaded): above it the wait could be longer,
-below it the wait is too long, under 20 reviews too few to tell; stage 0 is the first go at new lines. Early
+previous review, and a verdict against a target band (shaded). One wrong move fails a whole line, so the band depends
+on how long the lines are: what you'd get remembering each of your moves 95–98% of the time (lines with ~8 of your
+moves: 66–85%). Above it the wait could be longer, below it the wait is too long, under 20 reviews too few to tell;
+stage 0 is the first go at new lines. Pick an opening (and one of its branches) to see it on its own. Early
 reviews, relearning reviews (summarised underneath) and practice don't count. 90 days / All time (remembered in
-`recallPeriod`); a table view. `GET /api/recall?days=` from `line_reviews.stage_before`/`kind` (migration
+`recallPeriod`, scope in `recallScope`); a table view. `GET /api/recall?days=&opening_id=&tag_id=` from `line_reviews.stage_before`/`kind` (migration
 d4f6a8c0e2b4 works them out for past reviews and caps old streaks above 6). Puzzles from your games use the same
 schedule but have no review history, so they aren't counted.
 

@@ -7,9 +7,9 @@ import { api } from './api.js';
 import { drillById } from './endgame-core.js';
 import { button, el } from './dom.js';
 import {
-  CATEGORIES, ACTIVITIES, PERIODS, RECALL_PERIODS, RECALL_TARGET, axisTop, daily, duration, pct, recallVerdict, share, summarize, waitText,
+  CATEGORIES, ACTIVITIES, PERIODS, PER_MOVE, RECALL_PERIODS, axisTop, lineTarget, daily, duration, pct, recallVerdict, share, summarize, waitText,
 } from './stats-core.js';
-import { store, toast } from './ui.js';
+import { fillTagSelect, store, toast } from './ui.js';
 
 const $ = (id) => document.getElementById(id);
 const CAT = Object.fromEntries(CATEGORIES.map((c) => [c.id, c]));
@@ -39,7 +39,7 @@ export class StatsView {
   async refresh() {
     await this.flush?.();
     const tz = Intl.DateTimeFormat().resolvedOptions().timeZone || 'UTC';
-    const [time, recall] = await Promise.allSettled([api.timeSpent(tz), this._fetchRecall()]);
+    const [time, recall] = await Promise.allSettled([api.timeSpent(tz), this._fetchRecall(), this._loadOpenings()]);
     if (time.status === 'rejected') toast(time.reason.message, 'error');
     this.data = time.status === 'fulfilled' ? time.value : null;
     this.recall = recall.status === 'fulfilled' ? recall.value : null;
@@ -48,7 +48,67 @@ export class StatsView {
 
   _fetchRecall() {
     const days = RECALL_PERIODS.find((p) => p.id === store.get('recallPeriod', 'all'))?.days ?? null;
-    return api.recall(days);
+    const scope = store.get('recallScope', {});
+    return api.recall(days, { openingId: scope.opening ?? null, tagId: scope.tag ?? null });
+  }
+
+  /** Every opening (all repertoires) for the recall card's picker, and the chosen one's branches. */
+  async _loadOpenings() {
+    try {
+      const reps = await api.repertoires();
+      const lists = await Promise.all(reps.map((r) => api.openings(r.id).then((os) => os.map((o) => ({ ...o, repName: r.name })))));
+      this.openings = lists.flat();
+      this.multiRep = reps.length > 1;
+      const scope = store.get('recallScope', {});
+      if (scope.opening && !this.openings.some((o) => o.id === scope.opening)) store.set('recallScope', {});
+      this.tags = scope.opening ? await api.tags(scope.opening) : [];
+    } catch {
+      this.openings = [];
+      this.tags = [];
+    }
+  }
+
+  async _setScope(scope) {
+    store.set('recallScope', scope);
+    try {
+      if (scope.opening && !scope.tag) this.tags = await api.tags(scope.opening);
+      if (!scope.opening) this.tags = [];
+      this.recall = await this._fetchRecall();
+    } catch (err) {
+      toast(err.message, 'error');
+    }
+    this.el.querySelector('#st-recall')?.replaceWith(this._recallCard());
+  }
+
+  /** Opening and branch pickers for the recall card. */
+  _scopePickers() {
+    const scope = store.get('recallScope', {});
+    const box = el('div', 'st-rc-scope');
+    const os = el('select', 'st-rc-opening');
+    os.id = 'st-recall-opening';
+    os.setAttribute('aria-label', 'Opening');
+    os.appendChild(new Option('All openings', ''));
+    for (const [color, label] of [['white', 'White'], ['black', 'Black']]) {
+      const group = (this.openings ?? []).filter((o) => o.color === color).sort((a, b) => a.name.localeCompare(b.name));
+      if (!group.length) continue;
+      const g = document.createElement('optgroup');
+      g.label = label;
+      for (const o of group) g.appendChild(new Option(this.multiRep ? `${o.name} (${o.repName})` : o.name, String(o.id)));
+      os.appendChild(g);
+    }
+    os.value = scope.opening ? String(scope.opening) : '';
+    os.addEventListener('change', () => this._setScope(os.value ? { opening: Number(os.value) } : {}));
+    box.appendChild(os);
+    if (scope.opening && this.tags?.length) {
+      const ts = el('select', 'st-rc-branch');
+      ts.id = 'st-recall-branch';
+      ts.setAttribute('aria-label', 'Branch');
+      fillTagSelect(ts, this.tags, { rest: true, label: (t) => t.name, all: 'Whole opening' });
+      ts.value = scope.tag ? String(scope.tag) : '';
+      ts.addEventListener('change', () => this._setScope({ opening: scope.opening, ...(ts.value ? { tag: Number(ts.value) } : {}) }));
+      box.appendChild(ts);
+    }
+    return box;
   }
 
   hide() {}
@@ -106,7 +166,8 @@ export class StatsView {
       el(
         'p',
         'meta st-sub',
-        `Due reviews of your repertoire lines, by the stage the line was at. Aim for ${pct(RECALL_TARGET.low)}–${pct(RECALL_TARGET.high)} right (shaded): higher means the waits could be longer, lower means they’re too long.`,
+        'Due reviews of your repertoire lines, by the stage the line was at. One wrong move fails a line, so the target (shaded) depends on how long your lines are: ' +
+          `about what you’d get remembering each of your moves ${pct(PER_MOVE.low)}–${pct(PER_MOVE.high)} of the time. Above it the waits could be longer; below it they’re too long.`,
       ),
     );
     const period = store.get('recallPeriod', 'all');
@@ -127,7 +188,9 @@ export class StatsView {
       b.setAttribute('aria-pressed', String(p.id === period));
       chips.appendChild(b);
     }
-    head.append(title, chips);
+    const controls = el('div', 'st-rc-controls');
+    controls.append(this._scopePickers(), chips);
+    head.append(title, controls);
     card.appendChild(head);
 
     const r = this.recall;
@@ -136,7 +199,7 @@ export class StatsView {
       return card;
     }
     if (!r.stages.some((x) => x.reviews)) {
-      card.appendChild(el('p', 'meta', 'No due reviews in this period yet.'));
+      card.appendChild(el('p', 'meta', store.get('recallScope', {}).opening ? 'No due reviews here in this period yet.' : 'No due reviews in this period yet.'));
       return card;
     }
     const list = el('ul', 'st-rc');
@@ -147,10 +210,13 @@ export class StatsView {
       const name = el('div', 'st-rc-name');
       name.append(el('span', '', `Stage ${x.stage}`), el('span', 'meta', waitText(x.wait_days)));
       const meter = el('div', 'st-rc-meter');
-      const band = el('span', 'st-rc-band');
-      band.style.left = `${RECALL_TARGET.low * 100}%`;
-      band.style.width = `${(RECALL_TARGET.high - RECALL_TARGET.low) * 100}%`;
-      meter.appendChild(band);
+      const target = x.reviews && x.stage > 0 ? lineTarget(x.your_moves) : null; // shown even when there are too few to judge
+      if (target) {
+        const band = el('span', 'st-rc-band');
+        band.style.left = `${target.low * 100}%`;
+        band.style.width = `${(target.high - target.low) * 100}%`;
+        meter.appendChild(band);
+      }
       if (v.rate != null) {
         const fill = el('span', 'st-rc-fill');
         fill.style.width = `${v.rate * 100}%`;
@@ -158,11 +224,13 @@ export class StatsView {
       }
       const rate = el('div', 'st-rc-rate');
       rate.append(el('span', 'st-rc-pct', pct(v.rate)), el('span', 'meta', x.reviews ? `${x.correct}/${x.reviews}` : ''));
-      const gap = x.median_gap_days == null ? '' : `typically ${x.median_gap_days} days since the last review`;
+      const gap = x.median_gap_days == null ? '' : `typically ${x.median_gap_days} ${x.median_gap_days === 1 ? 'day' : 'days'} since the last review`;
+      const n = Math.max(1, Math.round(x.your_moves ?? 1));
+      const aim = target ? `aim ${pct(target.low)}–${pct(target.high)} for lines of ~${n} of your ${n === 1 ? 'move' : 'moves'}` : '';
       const verdict = el('div', 'st-rc-verdict');
-      verdict.append(el('span', '', v.text), el('span', 'meta', gap));
+      verdict.append(el('span', '', v.text), el('span', 'meta', [aim, gap].filter(Boolean).join(' · ')));
       li.append(name, meter, rate, verdict);
-      li.title = `Stage ${x.stage} (${waitText(x.wait_days)}): ${x.reviews ? `${x.correct} of ${x.reviews} right (${pct(v.rate)})` : 'no reviews'}${gap ? `, ${gap}` : ''}. ${v.text}.`;
+      li.title = `Stage ${x.stage} (${waitText(x.wait_days)}): ${x.reviews ? `${x.correct} of ${x.reviews} right (${pct(v.rate)})` : 'no reviews'}${aim ? `, ${aim}` : ''}${gap ? `, ${gap}` : ''}. ${v.text}.`;
       li.tabIndex = 0;
       li.setAttribute('aria-label', li.title);
       list.appendChild(li);
@@ -179,7 +247,7 @@ export class StatsView {
     det.appendChild(el('summary', '', 'Show as a table'));
     const table = el('table', 'st-tbl');
     const thead = el('tr');
-    thead.append(el('th', '', 'Stage'), el('th', '', 'Wait'), el('th', 'num', 'Reviews'), el('th', 'num', 'Right'), el('th', 'num', 'Typical gap'), el('th', '', 'Verdict'));
+    thead.append(el('th', '', 'Stage'), el('th', '', 'Wait'), el('th', 'num', 'Reviews'), el('th', 'num', 'Right'), el('th', 'num', 'Target'), el('th', 'num', 'Typical gap'), el('th', '', 'Verdict'));
     table.appendChild(thead);
     for (const x of r.stages) {
       const v = recallVerdict(x);
@@ -189,6 +257,7 @@ export class StatsView {
         el('td', '', waitText(x.wait_days)),
         el('td', 'num', String(x.reviews)),
         el('td', 'num', pct(v.rate)),
+        el('td', 'num', v.target ? `${pct(v.target.low)}–${pct(v.target.high)}` : ''),
         el('td', 'num', x.median_gap_days == null ? '' : `${x.median_gap_days} d`),
         el('td', '', v.text),
       );

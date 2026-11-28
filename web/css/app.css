@@ -5741,6 +5741,9 @@ button.wp-cell:hover {
 
 /* recall by stage */
 .st-recall .st-head { margin-bottom: 4px; }
+.st-rc-controls { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
+.st-rc-scope { display: flex; flex-wrap: wrap; gap: 8px; }
+.st-rc-scope select { width: auto; max-width: 260px; min-height: 32px; }
 .st-recall .st-note { margin-top: 8px; }
 .st-rc {
   list-style: none;

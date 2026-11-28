@@ -66,6 +66,7 @@ class RecallStage(BaseModel):
     reviews: int
     correct: int
     median_gap_days: float | None  # actual days since the previous review (None for stage 0)
+    your_moves: float | None  # average number of your moves in the lines reviewed
 
 
 class RecallCount(BaseModel):
@@ -82,7 +83,13 @@ class RecallSummary(BaseModel):
 
 
 @router.get("/recall", response_model=RecallSummary)
-def recall(s: Db, days: Annotated[int | None, Query(ge=1, le=3650)] = None):
+def recall(
+    s: Db,
+    days: Annotated[int | None, Query(ge=1, le=3650)] = None,
+    opening_id: int | None = None,
+    tag_id: int | None = None,
+):
     """Opening lines' due reviews by the stage they were at: how many came back right.
-    days: only the last N days (default all time)."""
-    return recall_repo.recall_by_stage(s, days)
+    days: only the last N days (default all time). opening_id: one opening; tag_id (with it): one
+    branch (negative: the branch's other lines, in none of its sub-branches)."""
+    return recall_repo.recall_by_stage(s, days, opening_id=opening_id, tag_id=tag_id)

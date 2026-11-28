@@ -1,7 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { IDLE_MS, TimeTracker } from '../../web/js/activity-core.js';
-import { RECALL_MIN_REVIEWS, addDays, axisTop, daily, duration, pct, periodStart, recallVerdict, share, summarize, waitText } from '../../web/js/stats-core.js';
+import { RECALL_MIN_REVIEWS, addDays, axisTop, daily, duration, lineTarget, pct, periodStart, recallVerdict, share, summarize, waitText } from '../../web/js/stats-core.js';
 
 const OPEN = { category: 'openings', activity: 'opening-training', detail: 'Italian' };
 const PUZ = { category: 'tactics', activity: 'puzzles-rated' };
@@ -105,16 +105,25 @@ test('formatting', () => {
   assert.deepEqual(axisTop(100000), { top: 100800, step: 25200 });
 });
 
-test('recall verdicts: target band 85-95%, enough reviews, stage 0 is a first go', () => {
-  const v = (stage, reviews, correct) => recallVerdict({ stage, reviews, correct }).verdict;
+test('recall target depends on line length: each of your moves right 95-98% of the time', () => {
+  const t8 = lineTarget(8);
+  assert.equal(Math.round(t8.low * 100), 66);
+  assert.equal(Math.round(t8.high * 100), 85);
+  assert.equal(Math.round(lineTarget(1).low * 100), 95);
+  assert.deepEqual(lineTarget(null), lineTarget(1));
+});
+
+test('recall verdicts against the line-length target, enough reviews, stage 0 is a first go', () => {
+  const v = (stage, reviews, correct, yourMoves = 8) => recallVerdict({ stage, reviews, correct, your_moves: yourMoves }).verdict;
   assert.equal(v(3, 0, 0), 'none');
   assert.equal(v(0, 50, 30), 'first');
   assert.equal(v(3, RECALL_MIN_REVIEWS - 1, 10), 'few');
-  assert.equal(v(5, 40, 39), 'short'); // 97.5%
-  assert.equal(v(5, 40, 38), 'right'); // 95% is still in the band
-  assert.equal(v(2, 40, 34), 'right'); // 85%
-  assert.equal(v(2, 40, 33), 'long'); // 82.5%
-  assert.equal(recallVerdict({ stage: 4, reviews: 20, correct: 15 }).rate, 0.75);
+  assert.equal(v(5, 40, 36), 'short'); // 90% for 8-move lines (target 66-85%)
+  assert.equal(v(5, 40, 30), 'right'); // 75%
+  assert.equal(v(2, 40, 24), 'long'); // 60%
+  assert.equal(v(2, 40, 24, 12), 'right'); // 60% is fine for 12-move lines (54-78%)
+  assert.equal(v(2, 40, 37, 2), 'right'); // 92.5% for 2-move lines (90-96%)
+  assert.equal(recallVerdict({ stage: 4, reviews: 20, correct: 15, your_moves: 8 }).rate, 0.75);
 });
 
 test('recall labels', () => {
