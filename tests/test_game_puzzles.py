@@ -1,3 +1,4 @@
+from sqlalchemy import text
 """Engine reviews of your games and the puzzles from them: names, review queue, storing reviews,
 which puzzles show, spaced repetition."""
 
@@ -116,6 +117,23 @@ def test_spaced_repetition(client, games):
     (p,) = client.get("/api/game-puzzles").json()
     assert (p["reviews"], p["correct"]) == (2, 1)
     assert client.post("/api/game-puzzles/999/reviews", json={"correct": True}).status_code == 404
+
+
+def test_puzzle_mistake_drops_two_stages_then_relearns(client, games, db):
+    g1, *_ = games
+    review(client, g1, SCHOLAR, [NF6])
+    pid = client.get("/api/game-puzzles").json()[0]["id"]
+    with db.begin() as conn:
+        conn.execute(text("UPDATE game_puzzles SET streak = 6, next_review_on = current_date WHERE id = :id"), {"id": pid})
+    post = lambda ok: client.post(f"/api/game-puzzles/{pid}/reviews", json={"correct": ok}).json()  # noqa: E731
+    r = post(False)
+    assert (r["streak"], r["next_review_on"]) == (4, str(TODAY))
+    r = post(False)  # still relearning: no further drop
+    assert (r["streak"], r["next_review_on"]) == (4, str(TODAY))
+    r = post(True)  # put right: stays at 4, back in 14 days
+    assert (r["streak"], r["next_review_on"]) == (4, str(TODAY + timedelta(days=14)))
+    r = post(True)
+    assert (r["streak"], r["next_review_on"]) == (5, str(TODAY + timedelta(days=30)))
 
 
 def test_review_again_keeps_history_and_edits_make_it_stale(client, games):

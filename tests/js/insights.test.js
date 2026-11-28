@@ -95,8 +95,8 @@ test('streakBreakdown: new row, one row per streak, 6+ lumped together', () => {
   assert.equal(rows[2].gap, 'next in 1 day');
   assert.equal(rows[4].gap, 'next in 7 days');
   assert.equal(rows[7].gap, 'every 60 days');
-  assert.equal(rows[1].gap, 'last had a mistake');
-  assert.equal(rows[7].label, '6+× correct');
+  assert.equal(rows[1].gap, 'missed, to relearn');
+  assert.equal(rows[7].label, 'Stage 6');
 });
 
 test('branchRows: branches nested under their parents, "No branch" last', () => {

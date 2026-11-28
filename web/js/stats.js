@@ -1,11 +1,14 @@
 // Stats tab: where your time goes. A period's total and its split by category (openings,
 // tactics, endgames, strategy, games, analysis), the last 30 days as stacked bars, and a
-// breakdown by activity with its main openings, courses or drills.
+// breakdown by activity with its main openings, courses or drills. Then recall by stage: how
+// often opening lines come back right after each stage's wait, against a target band.
 
 import { api } from './api.js';
 import { drillById } from './endgame-core.js';
 import { button, el } from './dom.js';
-import { CATEGORIES, ACTIVITIES, PERIODS, axisTop, daily, duration, share, summarize } from './stats-core.js';
+import {
+  CATEGORIES, ACTIVITIES, PERIODS, RECALL_PERIODS, RECALL_TARGET, axisTop, daily, duration, pct, recallVerdict, share, summarize, waitText,
+} from './stats-core.js';
 import { store, toast } from './ui.js';
 
 const $ = (id) => document.getElementById(id);
@@ -36,13 +39,16 @@ export class StatsView {
   async refresh() {
     await this.flush?.();
     const tz = Intl.DateTimeFormat().resolvedOptions().timeZone || 'UTC';
-    try {
-      this.data = await api.timeSpent(tz);
-    } catch (err) {
-      toast(err.message, 'error');
-      this.data = null;
-    }
+    const [time, recall] = await Promise.allSettled([api.timeSpent(tz), this._fetchRecall()]);
+    if (time.status === 'rejected') toast(time.reason.message, 'error');
+    this.data = time.status === 'fulfilled' ? time.value : null;
+    this.recall = recall.status === 'fulfilled' ? recall.value : null;
     this.draw();
+  }
+
+  _fetchRecall() {
+    const days = RECALL_PERIODS.find((p) => p.id === store.get('recallPeriod', 'all'))?.days ?? null;
+    return api.recall(days);
   }
 
   hide() {}
@@ -83,6 +89,114 @@ export class StatsView {
       ? `Tracking since ${new Date(d.tracking_since).toLocaleDateString(undefined, { day: 'numeric', month: 'long', year: 'numeric' })}. Before that, only rated puzzles, Woodpecker puzzles and endgame drills kept their times (each capped at 10 minutes).`
       : 'Tracking starts now. Until then, only rated puzzles, Woodpecker puzzles and endgame drills have times (each capped at 10 minutes).';
     box.appendChild(note);
+    box.appendChild(this._recallCard());
+  }
+
+  /** Opening lines: share of due reviews right at each stage, against the target band. */
+  _recallCard() {
+    const card = el('section', 'dash-card st-recall');
+    card.id = 'st-recall';
+    card.setAttribute('aria-labelledby', 'st-recall-h');
+    const head = el('div', 'st-head');
+    const title = el('div', 'st-title');
+    const h = el('h3', 'dash-h st-h', 'Opening recall by stage');
+    h.id = 'st-recall-h';
+    title.append(
+      h,
+      el(
+        'p',
+        'meta st-sub',
+        `Due reviews of your repertoire lines, by the stage the line was at. Aim for ${pct(RECALL_TARGET.low)}–${pct(RECALL_TARGET.high)} right (shaded): higher means the waits could be longer, lower means they’re too long.`,
+      ),
+    );
+    const period = store.get('recallPeriod', 'all');
+    const chips = el('div', 'tr-chips');
+    chips.setAttribute('role', 'group');
+    chips.setAttribute('aria-label', 'Recall period');
+    for (const p of RECALL_PERIODS) {
+      const b = button(p.label, 'tr-chip-btn', async () => {
+        store.set('recallPeriod', p.id);
+        try {
+          this.recall = await this._fetchRecall();
+        } catch (err) {
+          toast(err.message, 'error');
+        }
+        this.el.querySelector('#st-recall')?.replaceWith(this._recallCard());
+      });
+      b.dataset.recall = p.id;
+      b.setAttribute('aria-pressed', String(p.id === period));
+      chips.appendChild(b);
+    }
+    head.append(title, chips);
+    card.appendChild(head);
+
+    const r = this.recall;
+    if (!r) {
+      card.appendChild(el('p', 'meta', 'Recall stats are unavailable right now.'));
+      return card;
+    }
+    if (!r.stages.some((x) => x.reviews)) {
+      card.appendChild(el('p', 'meta', 'No due reviews in this period yet.'));
+      return card;
+    }
+    const list = el('ul', 'st-rc');
+    for (const x of r.stages) {
+      const v = recallVerdict(x);
+      const li = el('li', `st-rc-row v-${v.verdict}`);
+      li.dataset.stage = String(x.stage);
+      const name = el('div', 'st-rc-name');
+      name.append(el('span', '', `Stage ${x.stage}`), el('span', 'meta', waitText(x.wait_days)));
+      const meter = el('div', 'st-rc-meter');
+      const band = el('span', 'st-rc-band');
+      band.style.left = `${RECALL_TARGET.low * 100}%`;
+      band.style.width = `${(RECALL_TARGET.high - RECALL_TARGET.low) * 100}%`;
+      meter.appendChild(band);
+      if (v.rate != null) {
+        const fill = el('span', 'st-rc-fill');
+        fill.style.width = `${v.rate * 100}%`;
+        meter.appendChild(fill);
+      }
+      const rate = el('div', 'st-rc-rate');
+      rate.append(el('span', 'st-rc-pct', pct(v.rate)), el('span', 'meta', x.reviews ? `${x.correct}/${x.reviews}` : ''));
+      const gap = x.median_gap_days == null ? '' : `typically ${x.median_gap_days} days since the last review`;
+      const verdict = el('div', 'st-rc-verdict');
+      verdict.append(el('span', '', v.text), el('span', 'meta', gap));
+      li.append(name, meter, rate, verdict);
+      li.title = `Stage ${x.stage} (${waitText(x.wait_days)}): ${x.reviews ? `${x.correct} of ${x.reviews} right (${pct(v.rate)})` : 'no reviews'}${gap ? `, ${gap}` : ''}. ${v.text}.`;
+      li.tabIndex = 0;
+      li.setAttribute('aria-label', li.title);
+      list.appendChild(li);
+    }
+    card.appendChild(list);
+
+    const extra = [];
+    if (r.relearn.reviews) extra.push(`Relearning straight after a mistake: ${pct(r.relearn.correct / r.relearn.reviews)} right (${r.relearn.correct}/${r.relearn.reviews}).`);
+    if (r.early.reviews) extra.push(`${r.early.reviews} early ${r.early.reviews === 1 ? 'review' : 'reviews'} (before the line was due) not counted above.`);
+    extra.push('A mistake drops a line two stages; puzzles from your games use the same schedule but aren’t counted here.');
+    card.appendChild(el('p', 'meta st-note', extra.join(' ')));
+
+    const det = el('details', 'st-table');
+    det.appendChild(el('summary', '', 'Show as a table'));
+    const table = el('table', 'st-tbl');
+    const thead = el('tr');
+    thead.append(el('th', '', 'Stage'), el('th', '', 'Wait'), el('th', 'num', 'Reviews'), el('th', 'num', 'Right'), el('th', 'num', 'Typical gap'), el('th', '', 'Verdict'));
+    table.appendChild(thead);
+    for (const x of r.stages) {
+      const v = recallVerdict(x);
+      const tr = el('tr');
+      tr.append(
+        el('td', '', String(x.stage)),
+        el('td', '', waitText(x.wait_days)),
+        el('td', 'num', String(x.reviews)),
+        el('td', 'num', pct(v.rate)),
+        el('td', 'num', x.median_gap_days == null ? '' : `${x.median_gap_days} d`),
+        el('td', '', v.text),
+      );
+      table.appendChild(tr);
+    }
+    det.appendChild(table);
+    card.appendChild(det);
+    return card;
   }
 
   /** The period's total and its split by category: one bar plus a legend with times and shares. */

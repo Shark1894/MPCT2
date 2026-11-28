@@ -335,7 +335,7 @@ export class DashboardView {
 
     const streak = document.createElement('div');
     streak.className = 'dash-streak';
-    streak.textContent = `Streak ${line.streak}`;
+    streak.textContent = `Stage ${line.streak}`;
     streak.title = `${line.correct} of ${plural(line.reviews, 'review')} without mistakes`;
 
     const recent = document.createElement('div');

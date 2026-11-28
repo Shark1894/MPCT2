@@ -23,7 +23,7 @@ from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
 from app.core.positions import position_key
-from app.core.scheduling import next_review_on, next_streak
+from app.core.scheduling import next_review_on, next_stage
 from app.db.models import AppSetting, Game, GameMove, GamePuzzle, GameReview, Line, Move, Opening, Position
 from app.repositories.repertoire import NotFound
 
@@ -353,8 +353,9 @@ def record_review(s: Session, puzzle_id: int, correct: bool) -> dict:
     p = s.get(GamePuzzle, puzzle_id)
     if p is None:
         raise NotFound(f"Puzzle {puzzle_id} not found")
-    p.streak = next_streak(p.streak, correct)
-    p.next_review_on = next_review_on(p.streak)
+    p.streak = next_stage(p.streak, correct, p.relearning)
+    p.next_review_on = next_review_on(p.streak, correct)
+    p.relearning = not correct
     p.reviews += 1
     p.correct += int(correct)
     p.last_reviewed_at = datetime.now(timezone.utc)

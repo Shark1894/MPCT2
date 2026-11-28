@@ -72,9 +72,8 @@ export function weakestLines(lines, limit = WEAKEST_LIMIT) {
 }
 
 /**
- * Lines grouped by how many times in a row they've been right: a 'new' row (never
- * reviewed), then one row per streak 0..5 and a last '6+' row (the gap stops growing
- * there). Each row: { key, streak, label, gap, stage, lines }.
+ * Lines grouped by stage (app/core/scheduling.py; `streak` in the data): a 'new' row (never
+ * reviewed), then one row per stage 0..6 (the top stage's gap is the cap). Each row: { key, streak, label, gap, stage, lines }.
  */
 export function streakBreakdown(lines) {
   const top = INTERVALS.length - 1;
@@ -85,8 +84,8 @@ export function streakBreakdown(lines) {
     rows.push({
       key: String(n),
       streak: n,
-      label: n === top ? `${n}+× correct` : `${n}× correct`,
-      gap: n === 0 ? 'last had a mistake' : n === top ? `every ${INTERVALS[n]} days` : gapText(INTERVALS[n]),
+      label: `Stage ${n}`,
+      gap: n === 0 ? 'missed, to relearn' : n === top ? `every ${INTERVALS[n]} days` : gapText(INTERVALS[n]),
       stage: stageOf(n),
       lines: [],
     });

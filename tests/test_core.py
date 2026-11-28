@@ -105,7 +105,7 @@ def test_empty_line_rejected():
 
 from datetime import date as _date  # noqa: E402
 
-from app.core.scheduling import interval_days, next_review_on, next_streak, user_plays_ply  # noqa: E402
+from app.core.scheduling import interval_days, next_review_on, next_stage, user_plays_ply  # noqa: E402
 
 
 @pytest.mark.parametrize("streak,days", [(0, 0), (1, 1), (2, 3), (3, 7), (4, 14), (5, 30), (6, 60)])
@@ -119,14 +119,30 @@ def test_long_streaks_cap_at_60_days(streak):
     assert interval_days(streak) == 60
 
 
-def test_streak_resets_on_mistake():
-    assert next_streak(5, correct=True) == 6
-    assert next_streak(5, correct=False) == 0
+def test_correct_review_moves_up_a_stage_to_the_top():
+    assert next_stage(5, correct=True) == 6
+    assert next_stage(6, correct=True) == 6
+    assert next_stage(9, correct=True) == 6  # old uncapped streaks
+
+
+@pytest.mark.parametrize("stage,after", [(6, 4), (5, 3), (2, 0), (1, 0), (0, 0), (9, 4)])
+def test_mistake_drops_two_stages(stage, after):
+    assert next_stage(stage, correct=False) == after
+
+
+@pytest.mark.parametrize("stage,after", [(4, 4), (1, 1), (0, 1)])
+def test_relearning_right_keeps_the_dropped_stage_at_least_one(stage, after):
+    assert next_stage(stage, correct=True, relearning=True) == after
+
+
+def test_relearning_wrong_drops_no_further():
+    assert next_stage(4, correct=False, relearning=True) == 4
 
 
 def test_next_review_date():
-    assert next_review_on(0, _date(2026, 1, 31)) == _date(2026, 1, 31)
-    assert next_review_on(3, _date(2026, 1, 31)) == _date(2026, 2, 7)
+    assert next_review_on(0, today=_date(2026, 1, 31)) == _date(2026, 1, 31)
+    assert next_review_on(3, today=_date(2026, 1, 31)) == _date(2026, 2, 7)
+    assert next_review_on(4, correct=False, today=_date(2026, 1, 31)) == _date(2026, 1, 31)  # relearn today
 
 
 def test_user_plays_ply():

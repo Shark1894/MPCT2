@@ -141,9 +141,9 @@ async function seed(page) {
     await move(page, uci);
   }
   await page.waitForSelector('#train-end:not([hidden])', { timeout: 5000 });
-  await page.waitForFunction(() => /Early review|Streak|Not saved/.test(document.querySelector('.train-result')?.textContent ?? ''), null, { timeout: 5000 });
+  await page.waitForFunction(() => /Early review|Stage|Not saved/.test(document.querySelector('.train-result')?.textContent ?? ''), null, { timeout: 5000 });
   const result = await page.textContent('.train-result');
-  check(/Early review \(not due yet\): streak stays at 3, next review in 7 days/.test(result), 'end card says the early review left the schedule alone: ' + result);
+  check(/Early review \(not due yet\): stays at stage 3, next review in 7 days/.test(result), 'end card says the early review left the schedule alone: ' + result);
   await page.click('#train-stop');
   await settle(page);
   const after = await page.evaluate(async (id) => {

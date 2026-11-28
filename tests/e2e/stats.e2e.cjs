@@ -1,9 +1,12 @@
 // Browser checks for time tracking and the Stats tab:
 //   uvicorn app.main:app --port 8010   (EMPTY database)
-//   MPCT_URL=http://localhost:8010/ node tests/e2e/stats.e2e.cjs
+//   MPCT_URL=http://localhost:8010/ MPCT_DB=postgresql://postgres@localhost:5432/mpct_e2e node tests/e2e/stats.e2e.cjs
+// (MPCT_DB: the server's database, to seed review history for recall by stage)
+const { execFileSync } = require('child_process');
 const { chromium } = require('playwright');
 
 const URL = process.env.MPCT_URL || 'http://localhost:8010/';
+const SHOTS = process.env.MPCT_SHOTS;
 const errors = [];
 const check = (cond, msg) => {
   console.log((cond ? 'PASS ' : 'FAIL ') + msg);
@@ -91,6 +94,45 @@ const rows = (p) => p.evaluate(() => fetch('/api/time?tz=UTC').then((r) => r.jso
   await page.reload();
   await page.waitForSelector('.st-split');
   check((await page.getAttribute('.tr-chip-btn[data-period="today"]', 'aria-pressed')) === 'true', 'the period is remembered');
+
+  // ---- recall by stage --------------------------------------------------------------
+  check((await page.textContent('#st-recall')).includes('No due reviews'), 'recall: empty until lines are reviewed');
+  const db = (process.env.MPCT_DB || '').replace('+psycopg', '');
+  if (!db) throw new Error('Set MPCT_DB to seed review history');
+  // stage 5: 40 due, 39 right (could wait longer); stage 2: 30 due, 24 right (too long);
+  // stage 1: 5 (too few); 1 new line; 3 relearning (2 right); 2 early; stage 3 once, 120 days ago
+  execFileSync('psql', [db, '-q', '-v', 'ON_ERROR_STOP=1', '-c', `
+    INSERT INTO repertoires (name) VALUES ('Recall');
+    INSERT INTO openings (repertoire_id, name, color) SELECT id, 'Caro', 'black' FROM repertoires WHERE name = 'Recall';
+    INSERT INTO lines (opening_id) SELECT id FROM openings WHERE name = 'Caro';
+    INSERT INTO line_reviews (line_id, reviewed_at, correct, stage_before, streak, kind)
+    SELECT l.id, now() - make_interval(days => v.ago) - make_interval(mins => g), g > v.wrong, v.stage, v.stage, v.kind
+    FROM lines l JOIN openings o ON o.id = l.opening_id AND o.name = 'Caro'
+    CROSS JOIN (VALUES (5, 40, 1, 'due', 2), (2, 30, 6, 'due', 3), (1, 5, 0, 'due', 4), (0, 1, 0, 'due', 5),
+                       (2, 3, 1, 'relearn', 6), (3, 2, 0, 'early', 7), (3, 1, 0, 'due', 120)) AS v(stage, n, wrong, kind, ago)
+    CROSS JOIN LATERAL generate_series(1, v.n) g;`]);
+  await page.click('#view-board');
+  await page.click('#view-stats');
+  await page.waitForSelector('.st-rc-row');
+  await page.click('.tr-chip-btn[data-recall="all"]');
+  await page.waitForSelector('.st-rc-row[data-stage="5"]');
+  const rc = async (stage, sel) => (await page.textContent(`.st-rc-row[data-stage="${stage}"] ${sel}`)).trim();
+  check((await rc(5, '.st-rc-pct')) === '98%' && (await rc(5, '.st-rc-verdict')).startsWith('Could wait longer'), 'stage 5 at 98%: could wait longer');
+  check((await rc(2, '.st-rc-pct')) === '80%' && (await rc(2, '.st-rc-verdict')).startsWith('Wait may be too long'), 'stage 2 at 80%: wait too long');
+  check((await rc(1, '.st-rc-verdict')).startsWith('Too few'), 'stage 1 with 5 reviews: too few to tell');
+  check((await rc(0, '.st-rc-verdict')).startsWith('First go'), 'stage 0 is the first go at new lines');
+  check((await rc(3, '.st-rc-rate')).includes('1/1'), 'all time includes the old stage 3 review');
+  const note = await page.textContent('#st-recall .st-note');
+  check(note.includes('67% right (2/3)') && note.includes('2 early reviews'), 'relearning and early reviews summarised: ' + note);
+  await page.click('.tr-chip-btn[data-recall="90"]');
+  await page.waitForFunction(() => document.querySelector('.tr-chip-btn[data-recall="90"]')?.getAttribute('aria-pressed') === 'true');
+  check((await rc(3, '.st-rc-pct')) === '–', '90 days leaves the old review out');
+  check((await page.locator('#st-recall .st-tbl tr').count()) === 8, 'recall as a table: a row per stage');
+  if (SHOTS) await page.locator('#st-recall').screenshot({ path: `${SHOTS}/recall.png` });
+  await page.setViewportSize({ width: 390, height: 900 });
+  if (SHOTS) await page.locator('#st-recall').screenshot({ path: `${SHOTS}/recall-phone.png` });
+  check(await page.evaluate(() => document.documentElement.scrollWidth <= 392), 'recall fits a 390 px phone');
+  await page.setViewportSize({ width: 1280, height: 1000 });
 
   // training locks the tabs, Stats included
   await page.click('#view-board');

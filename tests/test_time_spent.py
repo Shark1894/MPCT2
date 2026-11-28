@@ -72,3 +72,46 @@ def test_older_attempt_times_count_until_tracking_starts(client, db):
     rows = client.get("/api/time").json()["rows"]
     assert [(r["date"], r["activity"], r["seconds"]) for r in rows] == [
         ("2026-11-01", "puzzles-rated", 25.0), ("2026-11-02", "woodpecker", 50.0)]
+
+
+# ---- recall by stage -------------------------------------------------------
+
+
+def test_recall_by_stage_counts_due_reviews_only(client, db):
+    from datetime import date, timedelta
+
+    from sqlalchemy import text
+
+    rep = client.post("/api/repertoires", json={"name": "R"}).json()
+    o = client.post(f"/api/repertoires/{rep['id']}/openings", json={"name": "Caro", "color": "black"}).json()
+    line = client.post(f"/api/openings/{o['id']}/lines", json={"moves": ["e2e4", "c7c6", "d2d4", "d7d5"]}).json()["line_id"]
+    d = date.today()
+    rows = [  # (days ago, correct, practice, stage_before, streak, kind)
+        (40, True, False, 0, 1, "due"),
+        (38, True, False, 1, 2, "due"),  # 2-day gap at stage 1
+        (34, True, False, 2, 3, "due"),
+        (30, True, False, 3, 3, "early"),
+        (20, False, False, 3, 1, "due"),  # 14 days since the last real review
+        (20, True, False, 1, 1, "relearn"),
+        (20, True, True, 1, 1, "practice"),
+        (2, True, False, 1, 2, "due"),
+    ]
+    with db.begin() as conn:
+        for ago, correct, practice, before, streak, kind in rows:
+            conn.execute(
+                text(
+                    "INSERT INTO line_reviews (line_id, reviewed_at, correct, practice, streak, stage_before, kind)"
+                    " VALUES (:l, :t, :c, :p, :s, :b, :k)"
+                ),
+                {"l": line, "t": d - timedelta(days=ago), "c": correct, "p": practice, "s": streak, "b": before, "k": kind},
+            )
+    r = client.get("/api/recall").json()
+    got = {x["stage"]: (x["reviews"], x["correct"], x["median_gap_days"]) for x in r["stages"] if x["reviews"]}
+    assert got == {0: (1, 1, None), 1: (2, 2, 10.0), 2: (1, 1, 4.0), 3: (1, 0, 10.0)}
+    assert [x["wait_days"] for x in r["stages"]] == [0, 1, 3, 7, 14, 30, 60]
+    assert r["relearn"] == {"reviews": 1, "correct": 1}
+    assert r["early"] == {"reviews": 1, "correct": 1}
+    recent = client.get("/api/recall", params={"days": 7}).json()
+    assert [(x["stage"], x["reviews"]) for x in recent["stages"] if x["reviews"]] == [(1, 1)]
+    assert recent["relearn"]["reviews"] == 0
+    assert client.get("/api/recall", params={"days": 0}).status_code == 422

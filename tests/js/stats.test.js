@@ -1,7 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { IDLE_MS, TimeTracker } from '../../web/js/activity-core.js';
-import { addDays, axisTop, daily, duration, periodStart, share, summarize } from '../../web/js/stats-core.js';
+import { RECALL_MIN_REVIEWS, addDays, axisTop, daily, duration, pct, periodStart, recallVerdict, share, summarize, waitText } from '../../web/js/stats-core.js';
 
 const OPEN = { category: 'openings', activity: 'opening-training', detail: 'Italian' };
 const PUZ = { category: 'tactics', activity: 'puzzles-rated' };
@@ -103,4 +103,22 @@ test('formatting', () => {
   assert.deepEqual(axisTop(500), { top: 600, step: 600 });
   assert.deepEqual(axisTop(5000), { top: 5400, step: 1800 });
   assert.deepEqual(axisTop(100000), { top: 100800, step: 25200 });
+});
+
+test('recall verdicts: target band 85-95%, enough reviews, stage 0 is a first go', () => {
+  const v = (stage, reviews, correct) => recallVerdict({ stage, reviews, correct }).verdict;
+  assert.equal(v(3, 0, 0), 'none');
+  assert.equal(v(0, 50, 30), 'first');
+  assert.equal(v(3, RECALL_MIN_REVIEWS - 1, 10), 'few');
+  assert.equal(v(5, 40, 39), 'short'); // 97.5%
+  assert.equal(v(5, 40, 38), 'right'); // 95% is still in the band
+  assert.equal(v(2, 40, 34), 'right'); // 85%
+  assert.equal(v(2, 40, 33), 'long'); // 82.5%
+  assert.equal(recallVerdict({ stage: 4, reviews: 20, correct: 15 }).rate, 0.75);
+});
+
+test('recall labels', () => {
+  assert.deepEqual([0, 1, 3, 7, 14, 30, 60].map(waitText), ['first review', '1 day', '3 days', '7 days', '14 days', '1 month', '2 months']);
+  assert.equal(pct(null), '–');
+  assert.equal(pct(0.876), '88%');
 });

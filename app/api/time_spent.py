@@ -3,12 +3,13 @@
 from datetime import date, datetime
 from typing import Annotated, Literal
 
-from fastapi import APIRouter, Depends
+from fastapi import APIRouter, Depends, Query
 from pydantic import BaseModel, Field
 from sqlalchemy import text
 from sqlalchemy.orm import Session
 
 from app.db.session import get_session
+from app.repositories import recall as recall_repo
 from app.repositories import time_spent as repo
 
 router = APIRouter(prefix="/api", tags=["time"])
@@ -57,3 +58,31 @@ def time_summary(s: Db, tz: str = "UTC"):
     category, activity and detail."""
     known = s.scalar(text("select exists(select 1 from pg_timezone_names where name = :tz)"), {"tz": tz})
     return repo.summary(s, tz if known else "UTC")
+
+
+class RecallStage(BaseModel):
+    stage: int
+    wait_days: int
+    reviews: int
+    correct: int
+    median_gap_days: float | None  # actual days since the previous review (None for stage 0)
+
+
+class RecallCount(BaseModel):
+    reviews: int
+    correct: int
+
+
+class RecallSummary(BaseModel):
+    days: int | None
+    since: date | None
+    stages: list[RecallStage]
+    relearn: RecallCount
+    early: RecallCount
+
+
+@router.get("/recall", response_model=RecallSummary)
+def recall(s: Db, days: Annotated[int | None, Query(ge=1, le=3650)] = None):
+    """Opening lines' due reviews by the stage they were at: how many came back right.
+    days: only the last N days (default all time)."""
+    return recall_repo.recall_by_stage(s, days)

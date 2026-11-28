@@ -126,3 +126,38 @@ export function axisTop(maxSeconds) {
   const step = 3600 * Math.ceil(maxSeconds / 4 / 3600);
   return { top: step * 4, step };
 }
+
+// ---- recall by stage (opening lines' due reviews, from GET /api/recall) ----
+
+/** Share of due reviews that should come back right: below it the wait is too long, above it longer waits would do. */
+export const RECALL_TARGET = { low: 0.85, high: 0.95 };
+export const RECALL_MIN_REVIEWS = 20; // fewer than this and the rate means little
+
+export const RECALL_PERIODS = [
+  { id: '90', label: '90 days', days: 90 },
+  { id: 'all', label: 'All time', days: null },
+];
+
+/** "1 day", "3 days", "2 months"… for a stage's wait. */
+export function waitText(days) {
+  if (days === 0) return 'first review';
+  if (days >= 30 && days % 30 === 0) return days === 30 ? '1 month' : `${days / 30} months`;
+  return days === 1 ? '1 day' : `${days} days`;
+}
+
+/**
+ * What a stage's numbers say about its wait. Stage 0 is a line's first review (no wait).
+ * → {rate (0-1 or null), verdict: 'none'|'few'|'first'|'short'|'right'|'long', text}
+ */
+export function recallVerdict(row) {
+  const rate = row.reviews ? row.correct / row.reviews : null;
+  if (!row.reviews) return { rate, verdict: 'none', text: 'No reviews yet' };
+  if (row.stage === 0) return { rate, verdict: 'first', text: 'First go at new lines' };
+  if (row.reviews < RECALL_MIN_REVIEWS) return { rate, verdict: 'few', text: `Too few to tell (under ${RECALL_MIN_REVIEWS})` };
+  if (rate > RECALL_TARGET.high) return { rate, verdict: 'short', text: 'Could wait longer' };
+  if (rate < RECALL_TARGET.low) return { rate, verdict: 'long', text: 'Wait may be too long' };
+  return { rate, verdict: 'right', text: 'About right' };
+}
+
+/** Whole percentage, or an en dash for nothing. */
+export const pct = (rate) => (rate == null ? '–' : `${Math.round(rate * 100)}%`);

@@ -260,8 +260,8 @@ export class TrainingController {
       resultText += review.practice
         ? ' Practice run: the schedule is unchanged.'
         : saved.early && saved.correct
-          ? ` Early review (not due yet): streak stays at ${saved.streak}, ${describeReviewDate(saved.next_review_on)}.`
-          : ` Streak ${saved.streak}, ${describeReviewDate(saved.next_review_on)}.`;
+          ? ` Early review (not due yet): stays at stage ${saved.streak}, ${describeReviewDate(saved.next_review_on)}.`
+          : ` Stage ${saved.streak}, ${describeReviewDate(saved.next_review_on)}.`;
     } catch (err) {
       resultText += ` (Not saved: ${err.message})`;
     }
@@ -352,7 +352,7 @@ export class TrainingController {
     const note = this.el.commentsNote;
     note.classList.toggle('after-mistake', state.reason === 'mistake');
     if (!state.show && !this.commentsRevealed) {
-      this.el.commentsNoteText.textContent = `Comments hidden: you've played this line correctly ${state.streak} times in a row.`;
+      this.el.commentsNoteText.textContent = `Comments hidden: this line is at stage ${state.streak}.`;
       this.el.commentsShow.hidden = false;
       note.hidden = false;
     } else if (state.reason === 'mistake' && this.session.line?.streak >= 2) {

@@ -235,6 +235,8 @@ def copy_opening(s: Session, opening_id: int, repertoire_id: int, name: str | No
                 "practice": r.practice,
                 "mistakes": r.mistakes,
                 "streak": r.streak,
+                "stage_before": r.stage_before,
+                "kind": r.kind,
             }
             for r in reviews
         ],

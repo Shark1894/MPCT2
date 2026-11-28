@@ -51,6 +51,7 @@ The full plan, decisions and data model are in the project's
 | — | Practical tab: check my moves — flag repertoire moves that give away more than a chosen win% against the engine's best | Done |
 | — | Pass a move on the analysis board, to see what the other side would play (analysis only) | Done |
 | — | Dashboard: early reviews don't move the schedule; streak rows list their lines; progress by branch and for the whole repertoire | Done |
+| — | Spaced repetition: a mistake drops a line two stages instead of resetting it; Stats tab recall by stage | Done |
 
 ## Using the board
 
@@ -220,16 +221,18 @@ API: `GET/POST /api/openings/{id}/tags` (`{"name", "fen"}`), `PATCH/DELETE /api/
 - **Train due (n)** reviews the opening's lines that are due, most overdue first; **Train all** drills every line.
 - The app plays the opponent's moves; you play yours. The explorer is hidden and navigation is locked so nothing
   gives the answer away.
-- Comments show while a line is still being learned (streak under 2). Once you've played a line correctly 2 or
-  more times in a row they're hidden, and the training panel says so ("Comments hidden: you've played this line
-  correctly 3 times in a row") with a **Show comments** button to peek (not counted as a mistake). After a mistake
+- Comments show while a line is still being learned (stage under 2). From stage 2 they're hidden, and the
+  training panel says so ("Comments hidden: this line is at stage 3") with a **Show comments** button to peek (not counted as a mistake). After a mistake
   they come back, and stay visible for that line for the rest of the session, including retries.
 - Wrong move: it snaps back. After 2 wrong tries on a move the piece to move is highlighted; after 3 the move is
   shown as an arrow.
-- A line with no mistakes adds 1 to its streak; any mistake resets the streak to 0 and makes it due again today.
-  Next review after a streak of 0–6+: 0, 1, 3, 7, 14, 30, 60 days (capped at 60).
-- **Retry** after a failed line is a real review: get it right and it counts as correct (streak 0 → 1, due tomorrow);
-  a mistake keeps it at 0, due today. The session summary counts the line as correct. Retrying a line you got right
+- Each line sits at a **stage** 0–6 (the API and database still call it `streak`). A due line with no mistakes
+  goes up a stage; the next review after stage 0–6 is 0, 1, 3, 7, 14, 30, 60 days (capped at 60).
+- A mistake drops the line **two stages** (not below 0) and makes it due again today, to relearn it. Relearning
+  (the last real review was a mistake): get it right and it keeps the dropped stage (at least 1) with that stage's
+  wait; another mistake drops it no further. E.g. stage 6 missed → stage 4, put right → back in 14 days.
+- **Retry** after a failed line is that relearning review: get it right and it counts as correct (stage 0 → 1, due
+  tomorrow at the bottom; stage 4 → 14 days); a mistake keeps it due today. The session summary counts the line as correct. Retrying a line you got right
   is practice: recorded, but doesn't change the schedule. Stopping half-way records nothing.
 - Every move tried is stored (`move_attempts`), including the wrong move actually played.
 - **Play on vs engine** (on the end-of-line card) carries on from the line's final position against Stockfish, with
@@ -788,6 +791,15 @@ time) split by category — **openings**, **tactics**, **endgames**, **strategy*
 **analysis** — the last 30 days as stacked bars (hover a day for its split, or show them as a
 table), and a breakdown by activity with the openings, courses and drills you spent it on.
 
+**Opening recall by stage** (below the time) checks the spaced-repetition waits against your own results: for each
+stage, the share of that stage's **due** line reviews that came back right, the typical actual gap since the line's
+previous review, and a verdict against the target band **85–95%** (shaded): above it the wait could be longer,
+below it the wait is too long, under 20 reviews too few to tell; stage 0 is the first go at new lines. Early
+reviews, relearning reviews (summarised underneath) and practice don't count. 90 days / All time (remembered in
+`recallPeriod`); a table view. `GET /api/recall?days=` from `line_reviews.stage_before`/`kind` (migration
+d4f6a8c0e2b4 works them out for past reviews and caps old streaks above 6). Puzzles from your games use the same
+schedule but have no review history, so they aren't counted.
+
 Time counts while the app is visible and you've clicked, typed, scrolled or moved the mouse in
 the last **2 minutes**; a hidden tab or an idle one isn't counted. What counts as what:
 
@@ -999,7 +1011,7 @@ MPCT_URL=http://localhost:8010/ node tests/e2e/studies.e2e.cjs      # empty data
 MPCT_URL=http://localhost:8010/ node tests/e2e/practical.e2e.cjs    # empty database (Practical tab, real engine)
 MPCT_URL=http://localhost:8010/ node tests/e2e/courseimport.e2e.cjs  # empty database (COURSE_FILE=export.json also imports a real one)
 MPCT_URL=http://localhost:8010/ node tests/e2e/courses.e2e.cjs      # empty database (Training tab)
-MPCT_URL=http://localhost:8010/ node tests/e2e/stats.e2e.cjs        # empty database (time tracking, Stats tab)
+MPCT_URL=http://localhost:8010/ MPCT_DB=… node tests/e2e/stats.e2e.cjs  # empty database (time tracking, Stats tab, recall)
 MPCT_URL=http://localhost:8010/ node tests/e2e/endgames.e2e.cjs     # empty database; app run with LICHESS_TABLEBASE_URL=http://localhost:8098 and tests/e2e/fake_tablebase.py running (FAKE_TB_PID=<its pid> also checks the Stockfish fallback)
 MPCT_URL=http://localhost:8010/ node tests/e2e/mygames.e2e.cjs      # empty database (game groups, Your games explorer)
 MPCT_URL=http://localhost:8010/ node tests/e2e/handsfree.e2e.cjs    # empty database (fake speech in and out)

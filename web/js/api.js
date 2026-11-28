@@ -137,6 +137,7 @@ export const api = {
   endgameAttempt: (body) => request('POST', '/endgames/attempts', { body }),
   endgameStats: () => request('GET', '/endgames/stats'),
   timeSpent: (tz) => request('GET', '/time', { params: { tz } }),
+  recall: (days = null) => request('GET', '/recall', days ? { params: { days } } : {}),
   woodpeckerTimes: (courseId, set = null) => request('GET', `/courses/${courseId}/woodpecker/times${set ? `?set=${set}` : ''}`),
   startWoodpeckerCycle: (courseId, body) => request('POST', `/courses/${courseId}/woodpecker/cycles`, { body }),
   abandonWoodpeckerCycle: (cycleId) => request('DELETE', `/woodpecker/cycles/${cycleId}`),

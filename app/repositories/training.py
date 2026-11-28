@@ -11,7 +11,7 @@ from sqlalchemy import select
 from sqlalchemy.dialects.postgresql import distinct_on
 from sqlalchemy.orm import Session
 
-from app.core.scheduling import next_review_on, next_streak, user_plays_ply
+from app.core.scheduling import next_review_on, next_stage, user_plays_ply
 from app.db.models import Line, LineReview, Move, MoveAttempt
 from app.repositories.repertoire import NotFound, _opening_lines_moves, get_opening
 
@@ -20,18 +20,21 @@ class InvalidReview(ValueError):
     pass
 
 
-def current_streaks(s: Session, line_ids: list[int]) -> dict[int, int]:
-    """Streak after each line's latest non-practice review (0 if never reviewed)."""
-    if not line_ids:
-        return {}
-    rows = s.execute(
-        select(LineReview.line_id, LineReview.streak)
+def _latest_real_reviews(s: Session, line_ids: list[int]):
+    return s.execute(
+        select(LineReview.line_id, LineReview.streak, LineReview.correct)
         .where(LineReview.line_id.in_(line_ids), LineReview.practice.is_(False))
         .order_by(LineReview.line_id, LineReview.reviewed_at.desc(), LineReview.id.desc())
         .ext(distinct_on(LineReview.line_id))
     ).all()
+
+
+def current_streaks(s: Session, line_ids: list[int]) -> dict[int, int]:
+    """Stage after each line's latest non-practice review (0 if never reviewed)."""
+    if not line_ids:
+        return {}
     streaks = dict.fromkeys(line_ids, 0)
-    streaks.update({line_id: streak for line_id, streak in rows})
+    streaks.update({line_id: streak for line_id, streak, _ in _latest_real_reviews(s, line_ids)})
     return streaks
 
 
@@ -91,10 +94,12 @@ def record_review(s: Session, line_id: int, attempts: list[dict], practice: bool
 
     attempts: every move the user tried, in order: [{"ply": 3, "uci": "g1f3"}, ...].
     Correctness is decided here against the stored line. The line counts as correct
-    only if no wrong move was played. A review of a line that isn't due yet is early: if
-    clean it leaves the streak and schedule alone; a mistake resets them as usual. Every one of the user's moves must have been
-    played correctly in the end (hints guarantee that), otherwise the review is
-    incomplete and rejected.
+    only if no wrong move was played. Stages follow app/core/scheduling.py: a mistake drops
+    the line two stages and makes it due today; the next real review relearns it. A review
+    of a line that isn't due yet is early: if clean it leaves the stage and schedule alone;
+    a mistake counts as usual. Every one of the user's moves must have been played
+    correctly in the end (hints guarantee that), otherwise the review is incomplete and
+    rejected.
     """
     line = s.get(Line, line_id)
     if line is None:
@@ -116,18 +121,29 @@ def record_review(s: Session, line_id: int, attempts: list[dict], practice: bool
 
     mistakes = sum(1 for _, _, ok in checked if not ok)
     correct = mistakes == 0
-    previous = current_streaks(s, [line_id])[line_id]
+    latest = _latest_real_reviews(s, [line_id])
+    previous, relearning = (latest[0][1], not latest[0][2]) if latest else (0, False)
     # Early: the line isn't due yet. A clean early run counts towards accuracy but can't
     # move the line up a stage (otherwise training it repeatedly would skip the waits);
-    # a mistake still resets it, because it shows the line isn't known.
-    early = not practice and line.next_review_on > date.today()
+    # a mistake still counts, because it shows the line isn't known. (A line being
+    # relearned is due the day of the mistake, so its reviews aren't early.)
+    early = not practice and not relearning and line.next_review_on > date.today()
+    kind = "practice" if practice else "relearn" if relearning else "early" if early else "due"
     if practice or (early and correct):
-        streak = previous  # no change to the streak or schedule
+        streak = previous  # no change to the stage or schedule
     else:
-        streak = next_streak(previous, correct)
-        line.next_review_on = next_review_on(streak)
+        streak = next_stage(previous, correct, relearning)
+        line.next_review_on = next_review_on(streak, correct)
 
-    review = LineReview(line_id=line_id, correct=correct, practice=practice, mistakes=mistakes, streak=streak)
+    review = LineReview(
+        line_id=line_id,
+        correct=correct,
+        practice=practice,
+        mistakes=mistakes,
+        streak=streak,
+        stage_before=previous,
+        kind=kind,
+    )
     s.add(review)
     s.flush()
     s.add_all(

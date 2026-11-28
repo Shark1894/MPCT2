@@ -1,29 +1,48 @@
 """Spaced-repetition rules. Pure logic, no database.
 
-A line's streak is how many times in a row it has been reviewed without a mistake.
-Any mistake resets the streak to 0, which makes the line due again today.
+A line (or a puzzle from your games) sits at a stage: 0 for new, one higher after each
+correct review that was due, up to TOP_STAGE. Each stage has a wait until the next review
+(INTERVALS); the top one is the cap. (The database column is still called `streak`.)
+
+A mistake doesn't wipe the line out: it drops LAPSE_DROP stages (not below 0) and the line
+is due again the same day, to relearn it. While relearning (the last real review was a
+mistake):
+  - getting it right keeps the dropped stage (at least stage 1) and schedules its wait;
+  - another mistake doesn't drop it further and it stays due today.
+So a line at stage 6 (60 days) that's missed and then put right comes back in 14 days
+(stage 4); at the bottom it works as before: missed, retried, due tomorrow.
 
 Legacy note: the PyQt app looked the interval up with INTERVALS[count] inside a bare
 try/except that fell back to 0 days, so after 7 correct reviews in a row a line became
-due again *today*. Here the last interval is the cap.
+due again *today*. Here the last interval is the cap. It also reset to 0 on any mistake.
 """
 
 from datetime import date, timedelta
 
-# streak (consecutive correct reviews) -> days until the next review
+# stage -> days until the next review
 INTERVALS = (0, 1, 3, 7, 14, 30, 60)
+TOP_STAGE = len(INTERVALS) - 1
+LAPSE_DROP = 2  # stages lost on a mistake
 
 
-def interval_days(streak: int) -> int:
-    return INTERVALS[min(max(streak, 0), len(INTERVALS) - 1)]
+def interval_days(stage: int) -> int:
+    return INTERVALS[min(max(stage, 0), TOP_STAGE)]
 
 
-def next_streak(previous_streak: int, correct: bool) -> int:
-    return previous_streak + 1 if correct else 0
+def next_stage(previous: int, correct: bool, relearning: bool = False) -> int:
+    """The stage after a real (scheduled) review.
+
+    relearning: the previous real review was a mistake (the drop has already happened).
+    """
+    previous = min(max(previous, 0), TOP_STAGE)
+    if relearning:
+        return max(previous, 1) if correct else previous
+    return min(previous + 1, TOP_STAGE) if correct else max(previous - LAPSE_DROP, 0)
 
 
-def next_review_on(streak: int, today: date | None = None) -> date:
-    return (today or date.today()) + timedelta(days=interval_days(streak))
+def next_review_on(stage: int, correct: bool = True, today: date | None = None) -> date:
+    """After a mistake the item is due again the same day, whatever its stage."""
+    return (today or date.today()) + timedelta(days=interval_days(stage) if correct else 0)
 
 
 def user_plays_ply(ply: int, color: str) -> bool:

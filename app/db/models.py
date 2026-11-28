@@ -126,14 +126,19 @@ class PositionComment(Base):
 class LineReview(Base):
     """One finished training attempt at a line.
 
-    `streak` is the line's consecutive-correct count after this review. Practice
-    reviews (retries straight after a mistake) are recorded but don't change the
-    streak or the schedule. Neither do clean early reviews (the line wasn't due yet):
-    they're recorded with the streak unchanged.
+    `streak` is the line's stage after this review (app/core/scheduling.py), and
+    `stage_before` its stage going in. `kind` says what sort of review it was:
+    'due' (scheduled), 'early' (not due yet: a clean one leaves the stage and schedule
+    alone), 'relearn' (the last real review was a mistake) or 'practice' (a retry after a
+    clean run: recorded, no schedule change). Recall by stage on the Stats tab uses the
+    'due' ones.
     """
 
     __tablename__ = "line_reviews"
-    __table_args__ = (Index("ix_line_reviews_line_time", "line_id", "reviewed_at"),)
+    __table_args__ = (
+        Index("ix_line_reviews_line_time", "line_id", "reviewed_at"),
+        CheckConstraint("kind IN ('due', 'early', 'relearn', 'practice')", name="kind"),
+    )
 
     id: Mapped[int] = mapped_column(primary_key=True)
     line_id: Mapped[int] = mapped_column(ForeignKey("lines.id", ondelete="CASCADE"))
@@ -142,6 +147,8 @@ class LineReview(Base):
     practice: Mapped[bool] = mapped_column(Boolean, server_default="false")
     mistakes: Mapped[int] = mapped_column(server_default="0")
     streak: Mapped[int] = mapped_column(server_default="0")
+    stage_before: Mapped[int] = mapped_column(server_default="0")
+    kind: Mapped[str] = mapped_column(String(8), server_default="due")
 
     attempts: Mapped[list["MoveAttempt"]] = relationship(
         back_populates="review", order_by="MoveAttempt.id", passive_deletes=True
@@ -522,6 +529,7 @@ class GamePuzzle(Base):
     reviews: Mapped[int] = mapped_column(server_default="0")
     correct: Mapped[int] = mapped_column(server_default="0")
     last_reviewed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    relearning: Mapped[bool] = mapped_column(server_default="false")  # last review was a miss
 
 
 # ---- the Training tab: courses worked through move by move (tactics, strategy, endgames) ----

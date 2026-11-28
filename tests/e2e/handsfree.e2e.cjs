@@ -166,7 +166,7 @@ const sans = (page) => page.evaluate(() => mpct.game.moves.slice(0, mpct.game.pl
   await page.waitForFunction(() => mpct.trainer.session && mpct.trainer.session.index === 1 && mpct.game.ply >= 1, null, { timeout: 8000 });
   await settle(page, 800);
   const said = await spokenSince(page, n);
-  check(said.some((t) => t.startsWith('Line complete, no mistakes. Streak 1')), 'line result read aloud: ' + JSON.stringify(said));
+  check(said.some((t) => t.startsWith('Line complete, no mistakes. Stage 1')), 'line result read aloud: ' + JSON.stringify(said));
   check(said.includes('Line 2 of 2. You play black.') && said.includes('E4'), 'next line started by itself');
 
   // ---- a confirmed mistake, then taken back -------------------------------------------------------
