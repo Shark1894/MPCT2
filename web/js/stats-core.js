@@ -14,6 +14,7 @@ export const CATEGORIES = [
 export const ACTIVITIES = {
   'opening-training': 'Opening training',
   'position-drill': 'Position drills',
+  'deviation-drill': 'Deviation drill',
   repertoire: 'Repertoire & board',
   dashboard: 'Dashboard',
   wild: 'Wild',

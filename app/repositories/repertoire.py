@@ -94,6 +94,15 @@ def _opening_summary(s: Session, opening: Opening) -> dict:
         )
     ).one()
     next_review = s.scalar(select(func.min(Line.next_review_on)).where(Line.opening_id == opening.id))
+    from app.db.models import DeviationItem
+
+    deviations_due = s.scalar(
+        select(func.count(DeviationItem.id)).where(
+            DeviationItem.opening_id == opening.id,
+            DeviationItem.dismissed.is_(False),
+            DeviationItem.next_review_on <= today,
+        )
+    )
     return {
         "id": opening.id,
         "repertoire_id": opening.repertoire_id,
@@ -103,6 +112,7 @@ def _opening_summary(s: Session, opening: Opening) -> dict:
         "lines": total,
         "due": due,
         "next_review_on": next_review,
+        "deviations_due": deviations_due,
     }
 
 

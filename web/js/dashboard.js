@@ -3,6 +3,7 @@
 
 import { api } from './api.js';
 import { GapsCard } from './gaps.js';
+import { OffBookCards } from './offbook.js';
 import { confirmDialog, describeDue, daysFromToday, fillOpeningSelect, fillTagSelect, formDialog, plural, store, toast } from './ui.js';
 import {
   enableTips,
@@ -38,6 +39,7 @@ export class DashboardView {
     this.openStreaks = new Set(); // streak rows listing their lines
     this.openOpenings = new Set(); // overview openings showing their branches
     this.gaps = new GapsCard({ onShow: (sans) => this.onShowLine(sans) });
+    this.offbook = new OffBookCards({ onShow: (sans) => this.onShowLine(sans), onChanged: () => this.repertoire.reloadOpenings() });
     this.view = { sort: 'due', filter: 'all', search: '', ...store.get('dashView', {}) };
     this.el = {
       opening: $('dash-opening'),
@@ -127,7 +129,7 @@ export class DashboardView {
     return this.repertoire._opening();
   }
 
-  /** Switch sub-tab: overview | lines | progress | gaps (remembered per device). */
+  /** Switch sub-tab: overview | lines | progress | gaps | deviations (remembered per device). */
   showTab(name) {
     if (!this.tabs.some((t) => t.dataset.pane === name)) name = 'overview';
     this.tab = name;
@@ -139,6 +141,7 @@ export class DashboardView {
       $(`dash-pane-${t.dataset.pane}`).hidden = !on;
     }
     if (name === 'overview') this._scrollActivity();
+    if (name === 'deviations') this.offbook?.load(); // a drill or training may have added some
   }
 
   _scrollActivity() {
@@ -169,6 +172,7 @@ export class DashboardView {
     }
     sel.value = String(opening.id);
     this.gaps.setOpening(opening);
+    this.offbook.setOpening(opening);
 
     const tags = this.repertoire.tags;
     const tagSel = this.el.tag;

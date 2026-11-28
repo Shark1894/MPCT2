@@ -85,7 +85,7 @@ async function seed(page) {
 
   // ---- sub-tabs -------------------------------------------------------------------
   const selected = () => page.$$eval('.dash-tab', (els) => els.filter((e) => e.getAttribute('aria-selected') === 'true').map((e) => e.textContent));
-  check(JSON.stringify(await page.$$eval('.dash-tab', (els) => els.map((e) => e.textContent))) === '["Overview","Lines","Progress","Gaps"]', 'four sub-tabs, Overview first');
+  check(JSON.stringify(await page.$$eval('.dash-tab', (els) => els.map((e) => e.textContent))) === '["Overview","Lines","Progress","Gaps","Deviations"]', 'five sub-tabs, Overview first');
   check(JSON.stringify(await selected()) === '["Overview"]' && (await page.isVisible('#ov-list')) && (await page.isHidden('#dash-lines')) && (await page.isHidden('#fc-chart')) && (await page.isHidden('.gaps-card')), 'opens on Overview, others hidden');
   check((await page.isVisible('#dash-train-due')) && (await page.isVisible('#stat-lines')), 'picker, Train buttons and stats above the tabs');
   await page.click('#dash-tab-overview');

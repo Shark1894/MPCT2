@@ -11,6 +11,11 @@
 // review: get it right and it counts as correct. Retrying a line you got right
 // is practice: recorded, but it doesn't change the schedule. The server also leaves the
 // schedule alone for a clean run of a line that wasn't due yet (an early review).
+//
+// Transpositions: a move that isn't the line's but reaches a position in another of your
+// lines (B) isn't a mistake. The session carries on in B from there (transpose()). Line A's
+// attempt is neutral and A must be tried again (mustRetry); B's part is a partial review
+// (its mistakes count against B only). Transposing out of A again on that retry is a miss.
 
 export const HINT_PIECE_AFTER = 2;
 export const HINT_MOVE_AFTER = 3;
@@ -28,6 +33,7 @@ export class TrainingSession {
     this.index = 0; // which line
     this.results = []; // { lineId, correct, mistakes, retried } latest real (non-practice) result per line
     this.failedLines = new Set(); // lines with a mistake this session: keep their comments visible
+    this.transposedFrom = new Set(); // lines left by a transposition this session: no second time
     this.startLine(false);
   }
 
@@ -35,7 +41,13 @@ export class TrainingSession {
     return this.lines.length;
   }
 
+  /** The line being played: the session's line, or the one transposed into. */
   get line() {
+    return this.transposition?.into ?? this.lines[this.index] ?? null;
+  }
+
+  /** The session's own line (line A while playing on in a line transposed into). */
+  get baseLine() {
     return this.lines[this.index] ?? null;
   }
 
@@ -47,7 +59,9 @@ export class TrainingSession {
     this.practice = practice;
     this.retry = retry; // a real review of a line failed just before
     this.ply = 0; // moves played so far in this line
-    this.attempts = []; // { ply, uci } for every user move tried
+    this.attempts = []; // { ply, uci, loss? } for every user move tried (loss filled in by setLoss)
+    this.transposition = null; // { from: line A, fromAttempts, into: line B, intoOpening, fromPly, uci, san, ply, bookSan }
+    this.mustRetry = false;
     this.wrongHere = 0; // wrong tries on the current move
     this.mistakes = 0;
     this.failedBefore = this.failedLines.has(this.line?.id); // a mistake on this line earlier in the session
@@ -111,6 +125,53 @@ export class TrainingSession {
     return { correct: false, hint: this.hint() };
   }
 
+  /**
+   * Whether a move that isn't the line's may be a transposition: the first try on this move,
+   * no mistakes yet in the line, not practice, and the line hasn't been left that way already
+   * this session.
+   */
+  canTranspose() {
+    return !this.practice && !this.transposition && this.mistakes === 0 && this.wrongHere === 0 && !this.transposedFrom.has(this.line?.id);
+  }
+
+  /**
+   * The user's move `uci` (SAN `san`) reached a position in another line (`t`: {opening, line,
+   * from_ply} from GET /openings/{id}/transposition). Carry on in that line.
+   */
+  transpose(uci, san, t) {
+    const m = this.expected();
+    if (!m || !this.isUserTurn() || !this.canTranspose()) throw new Error('Can’t transpose now');
+    const from = this.line;
+    this.transposition = {
+      from,
+      fromAttempts: [...this.attempts, { ply: m.ply, uci }],
+      into: t.line,
+      intoOpening: t.opening,
+      fromPly: t.from_ply,
+      uci,
+      san,
+      ply: m.ply,
+      bookSan: m.san,
+    };
+    this.transposedFrom.add(from.id);
+    this.ply = t.line.moves.findIndex((x) => x.ply === t.from_ply);
+    if (this.ply < 0) this.ply = t.line.moves.length;
+    this.attempts = [];
+    this.wrongHere = 0;
+    this.mistakes = 0;
+  }
+
+  /** Engine's verdict on a try: win% it gave away against the best. */
+  setLoss(attempt, loss) {
+    if (this.attempts.includes(attempt) || this.transposition?.fromAttempts.includes(attempt)) attempt.loss = loss;
+  }
+
+  /** Show the move straight away (e.g. after transposing out of the line a second time). */
+  revealMove() {
+    this.wrongHere = Math.max(this.wrongHere, HINT_MOVE_AFTER);
+    return this.hint();
+  }
+
   /** Whether the last try was a wrong move on the move still to play (so it can be taken back). */
   canUndoMistake() {
     const m = this.expected();
@@ -146,8 +207,34 @@ export class TrainingSession {
     return { lineId: this.line.id, practice: this.practice, attempts: this.attempts };
   }
 
+  /**
+   * Every review to POST once the line is complete: one normally; after a transposition, line A
+   * (neutral) and line B's part.
+   */
+  reviews() {
+    const t = this.transposition;
+    if (!t) return [this.review()];
+    return [
+      { lineId: t.from.id, practice: false, attempts: t.fromAttempts, transposed: true },
+      { lineId: t.into.id, practice: false, attempts: this.attempts, fromPly: t.fromPly },
+    ];
+  }
+
   /** Record the outcome of the line just finished. A retry replaces the failed result. */
   recordResult() {
+    const t = this.transposition;
+    if (t) {
+      // Line A wasn't failed: try it again. Line B's mistakes count against B.
+      this.mustRetry = true;
+      this.lastCorrect = undefined;
+      if (this.mistakes > 0) {
+        const result = { lineId: t.into.id, correct: false, mistakes: this.mistakes, retried: false, transposed: true };
+        const i = this.results.findIndex((r) => r.lineId === result.lineId);
+        if (i >= 0) this.results[i] = result;
+        else this.results.push(result);
+      }
+      return;
+    }
     this.lastCorrect = this.mistakes === 0;
     if (this.practice) return;
     const result = { lineId: this.line.id, correct: this.lastCorrect, mistakes: this.mistakes, retried: this.retry };
@@ -156,8 +243,12 @@ export class TrainingSession {
     else this.results.push(result);
   }
 
-  /** Play the line again: a real review after a failure, practice after a clean run. */
+  /** Play the line again: a real review after a failure or a transposition, practice after a clean run. */
   retryLine() {
+    if (this.mustRetry) {
+      this.startLine(false, false);
+      return;
+    }
     const failed = this.lastCorrect === false;
     this.startLine(!failed, failed);
   }

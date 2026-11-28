@@ -129,15 +129,17 @@ class LineReview(Base):
     `streak` is the line's stage after this review (app/core/scheduling.py), and
     `stage_before` its stage going in. `kind` says what sort of review it was:
     'due' (scheduled), 'early' (not due yet: a clean one leaves the stage and schedule
-    alone), 'relearn' (the last real review was a mistake) or 'practice' (a retry after a
-    clean run: recorded, no schedule change). Recall by stage on the Stats tab uses the
-    'due' ones.
+    alone), 'relearn' (the last real review was a mistake), 'practice' (a retry after a
+    clean run: recorded, no schedule change), 'partial' (part of the line, reached by a
+    transposition or in the deviation drill: mistakes count, clean runs change nothing) or
+    'transposed' (left the line by transposing into another: neutral, stored as practice).
+    Recall by stage on the Stats tab uses the 'due' ones.
     """
 
     __tablename__ = "line_reviews"
     __table_args__ = (
         Index("ix_line_reviews_line_time", "line_id", "reviewed_at"),
-        CheckConstraint("kind IN ('due', 'early', 'relearn', 'practice')", name="kind"),
+        CheckConstraint("kind IN ('due', 'early', 'relearn', 'practice', 'partial', 'transposed')", name="kind"),
     )
 
     id: Mapped[int] = mapped_column(primary_key=True)
@@ -148,7 +150,7 @@ class LineReview(Base):
     mistakes: Mapped[int] = mapped_column(server_default="0")
     streak: Mapped[int] = mapped_column(server_default="0")
     stage_before: Mapped[int] = mapped_column(server_default="0")
-    kind: Mapped[str] = mapped_column(String(8), server_default="due")
+    kind: Mapped[str] = mapped_column(String(10), server_default="due")
 
     attempts: Mapped[list["MoveAttempt"]] = relationship(
         back_populates="review", order_by="MoveAttempt.id", passive_deletes=True
@@ -165,6 +167,8 @@ class MoveAttempt(Base):
     move_id: Mapped[int] = mapped_column(ForeignKey("moves.id", ondelete="CASCADE"), index=True)
     played_uci: Mapped[str] = mapped_column(String(5))
     correct: Mapped[bool] = mapped_column(Boolean)
+    # win% the move gave away against the engine's best (wrong moves the browser checked)
+    loss: Mapped[float | None]
 
     review: Mapped[LineReview] = relationship(back_populates="attempts")
 
@@ -715,3 +719,61 @@ class ActivitySession(Base):
     started_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), index=True)
     seconds: Mapped[float]
     updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
+
+
+# ---- moves played instead of the repertoire's, and the deviation drill ----
+
+
+class AlternativeDismissal(Base):
+    """"Keep mine" on a move you keep playing instead of your repertoire move: hidden until
+    you've played it ALTERNATIVE_AGAIN more times than `count` (the count when dismissed)."""
+
+    __tablename__ = "alternative_dismissals"
+
+    repertoire_id: Mapped[int] = mapped_column(ForeignKey("repertoires.id", ondelete="CASCADE"), primary_key=True)
+    position_id: Mapped[int] = mapped_column(ForeignKey("positions.id", ondelete="CASCADE"), primary_key=True)
+    uci: Mapped[str] = mapped_column(String(5), primary_key=True)
+    count: Mapped[int]
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
+
+
+class DeviationItem(Base):
+    """A deviation faced in the deviation drill: the opponent left your repertoire after
+    `moves` (UCIs from the start, the deviation last). Your reply and its verdict are the
+    latest time you faced it. Misses (autopilot, wrong) are scheduled like lines
+    (streak = stage, next_review_on); spotted/lucky ones aren't (next_review_on null)."""
+
+    __tablename__ = "deviation_items"
+    __table_args__ = (
+        UniqueConstraint("opening_id", "key", name="uq_deviation_items_opening_key"),
+        CheckConstraint("verdict IN ('spotted', 'lucky', 'autopilot', 'wrong')", name="verdict"),
+        Index("ix_deviation_items_due", "next_review_on"),
+    )
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    opening_id: Mapped[int] = mapped_column(ForeignKey("openings.id", ondelete="CASCADE"), index=True)
+    line_id: Mapped[int | None] = mapped_column(ForeignKey("lines.id", ondelete="SET NULL"))
+    key: Mapped[str] = mapped_column(Text)  # EPD after the deviation
+    fen: Mapped[str] = mapped_column(Text)
+    moves: Mapped[str] = mapped_column(Text)  # space-separated UCIs, the deviation last
+    sans: Mapped[str] = mapped_column(Text)
+    book_uci: Mapped[str] = mapped_column(String(5))  # their move in your line
+    book_san: Mapped[str] = mapped_column(String(10))
+    usual_uci: Mapped[str | None] = mapped_column(String(5))  # your reply to the book move
+    usual_san: Mapped[str | None] = mapped_column(String(10))
+    best_uci: Mapped[str] = mapped_column(String(5))
+    best_san: Mapped[str] = mapped_column(String(10))
+    reply_uci: Mapped[str] = mapped_column(String(5))
+    reply_san: Mapped[str] = mapped_column(String(10))
+    reply_loss: Mapped[float]
+    verdict: Mapped[str] = mapped_column(String(10))
+    streak: Mapped[int] = mapped_column(server_default="0")
+    next_review_on: Mapped[date | None] = mapped_column(Date)
+    relearning: Mapped[bool] = mapped_column(server_default="false")
+    reviews: Mapped[int] = mapped_column(server_default="0")
+    correct: Mapped[int] = mapped_column(server_default="0")
+    times_faced: Mapped[int] = mapped_column(server_default="1")
+    dismissed: Mapped[bool] = mapped_column(server_default="false")
+    added_line_id: Mapped[int | None] = mapped_column(ForeignKey("lines.id", ondelete="SET NULL"))
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
+    last_faced_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())

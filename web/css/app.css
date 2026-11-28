@@ -1514,6 +1514,14 @@ button.small {
   color: var(--copper);
 }
 
+.train-where {
+  margin: 4px 0 0;
+  font-size: 13px;
+}
+.train-where:not(:has(> :not([hidden]))) {
+  display: none;
+}
+
 /* While training, board tools that would change the position are hidden. */
 body.training .tools {
   display: none;
@@ -2860,6 +2868,24 @@ button.br-row:hover {
   font-size: 13px;
   margin: 4px 0 10px;
 }
+
+/* Dashboard › Deviations */
+.dev-card, .alt-card { margin-bottom: 16px; }
+.dev-card .pp-list, .alt-card .pp-list { margin-top: 8px; }
+.dev-pill {
+  display: inline-block;
+  margin-left: 4px;
+  padding: 0 7px;
+  border-radius: 9px;
+  font-size: 11px;
+  line-height: 18px;
+  border: 1px solid var(--border);
+  color: var(--text-dim);
+  vertical-align: 1px;
+}
+.dev-pill.v-spotted, .dev-pill.v-lucky { color: var(--ok); border-color: color-mix(in srgb, var(--ok) 45%, transparent); }
+.dev-pill.v-autopilot, .dev-pill.v-wrong { color: var(--copper); border-color: color-mix(in srgb, var(--copper) 45%, transparent); }
+.train-message.good-alt { color: var(--copper); }
 
 .gaps-list {
   margin-top: 8px;

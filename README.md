@@ -52,6 +52,8 @@ The full plan, decisions and data model are in the project's
 | — | Pass a move on the analysis board, to see what the other side would play (analysis only) | Done |
 | — | Dashboard: early reviews don't move the schedule; streak rows list their lines; progress by branch and for the whole repertoire | Done |
 | — | Spaced repetition: a mistake drops a line two stages instead of resetting it; Stats tab recall by stage | Done |
+| — | Training: good-move-but-not-your-line message, transpositions into your other lines, moves you keep playing instead | Done |
+| — | Deviation drill: the app plays your lines and sometimes leaves your repertoire; Dashboard › Deviations | Done |
 
 ## Using the board
 
@@ -235,6 +237,19 @@ API: `GET/POST /api/openings/{id}/tags` (`{"name", "fen"}`), `PATCH/DELETE /api/
   tomorrow at the bottom; stage 4 → 14 days); a mistake keeps it due today. The session summary counts the line as correct. Retrying a line you got right
   is practice: recorded, but doesn't change the schedule. Stopping half-way records nothing.
 - Every move tried is stored (`move_attempts`), including the wrong move actually played.
+- **Good move, but not your line**: after a wrong move the engine (in the browser) checks it. If it gives away less
+  than 5 win% against the best, the message says so. It still counts as a mistake (the schedule records what you
+  remembered) and counts towards hints as usual. The loss is stored with the try (`move_attempts.loss`).
+- **Transpositions**: a move that isn't the line's but reaches a position in another of your lines (same repertoire
+  and colour, opponent to move) isn't a mistake: training quietly carries on in that line. Finish it and the end card
+  says you transposed, with **Show where** (the move and the line) hidden until tapped. The line you started isn't
+  counted (`kind = 'transposed'`) and has to be tried again (**Try this line again**). Mistakes in the line you
+  transposed into count against that line only (a partial review: down two stages, due today; a clean one changes
+  nothing). Transposing out of the same line again on the retry is a miss, and the move is shown.
+- **Moves you keep playing instead**: the same move instead of your repertoire's in a position, 3 or more times, each
+  within 5% of the best, is listed on Dashboard › Deviations with **Make this my move** (adds it as a line and shows
+  it on the board; your old branch stays until you delete it) and **Keep mine** (hidden until 3 more). The end card
+  and the session summary say when one first gets there.
 - **Play on vs engine** (on the end-of-line card) carries on from the line's final position against Stockfish, with
   you on the repertoire's side, to practise the middlegame plans. It asks only for a strength (the last one used is
   preselected). The line's result is already saved by then, so the game is practice and never changes the schedule.
@@ -284,6 +299,30 @@ alphacephei.com once (`scripts/fetch_voice_model.py`; Docker's cache keeps it) i
 versioned `/voice/...` URL that browsers cache for good. If that download fails the build carries on and the offline
 recogniser says the model isn't installed (typing still works); rebuild with internet access to fix it.
 `VOICE_MODEL_DIR` overrides where the server looks.
+
+## Deviation drill
+
+**Deviation drill** (next to Position drill) trains spotting when the opponent leaves your repertoire. It runs on
+the selected opening or one of its branches (5, 10 or 20 games). Missed deviations due for review come first (the
+button shows how many: "Deviation drill (2 due)"), then the games.
+
+- Each game follows one of your lines (at least 3 moves). In about half the games the opponent deviates at a random
+  point after their first move: a move you haven't prepared for in that position (anywhere in the repertoire, same
+  colour), from the explorer cache's popular moves (≥ 3% of games) and the engine's moves within 12% of their best.
+  The engine checks each one, and **autopilot traps** — where your usual reply to the book move would give away 5%
+  or more — are 3 times as likely to be picked.
+- You just play. Your own moves before the deviation must be your line's: a wrong one is shown (with "good move,
+  but not your line" when the engine says so) and counts against the line as a partial review (down two stages);
+  clean runs change nothing. Another of your repertoire moves ends the game there.
+- The game stops after your reply to the deviation. It's judged by the engine (within 5% of the best is good; a miss
+  is confirmed with a deeper search): **spotted** (a good reply), **lucky** (your usual reply, still good),
+  **autopilot** (your usual reply, now 5%+ worse) or **missed** (another move 5%+ worse). If the position is in your
+  repertoire by another move order, your repertoire move counts as right. The engine's best is shown.
+- Each deviation is kept (`deviation_items`, one per opening and position). Misses get their own schedule (same stages
+  and rules as lines, first review tomorrow); facing one again, in a game or as a review, counts as a review.
+- **Dashboard › Deviations** lists them (All / Misses / Due): the moves, your line's move, your reply and the
+  verdict, the engine's best, times faced and when it's due. **Show**, **Add … to repertoire** (the engine's best, or
+  your reply if it was good; nothing is added otherwise) and **Remove** (facing it again brings it back).
 
 ## Position drill
 
@@ -1012,6 +1051,8 @@ MPCT_URL=http://localhost:8010/ node tests/e2e/practical.e2e.cjs    # empty data
 MPCT_URL=http://localhost:8010/ node tests/e2e/courseimport.e2e.cjs  # empty database (COURSE_FILE=export.json also imports a real one)
 MPCT_URL=http://localhost:8010/ node tests/e2e/courses.e2e.cjs      # empty database (Training tab)
 MPCT_URL=http://localhost:8010/ MPCT_DB=… node tests/e2e/stats.e2e.cjs  # empty database (time tracking, Stats tab, recall)
+MPCT_URL=http://localhost:8010/ MPCT_DB=… node tests/e2e/transposetrain.e2e.cjs  # empty database (transpositions, good-but-not-your-line; real engine)
+MPCT_URL=http://localhost:8010/ MPCT_DB=… node tests/e2e/devdrill.e2e.cjs  # empty database (deviation drill, Deviations tab; real engine)
 MPCT_URL=http://localhost:8010/ node tests/e2e/endgames.e2e.cjs     # empty database; app run with LICHESS_TABLEBASE_URL=http://localhost:8098 and tests/e2e/fake_tablebase.py running (FAKE_TB_PID=<its pid> also checks the Stockfish fallback)
 MPCT_URL=http://localhost:8010/ node tests/e2e/mygames.e2e.cjs      # empty database (game groups, Your games explorer)
 MPCT_URL=http://localhost:8010/ node tests/e2e/handsfree.e2e.cjs    # empty database (fake speech in and out)

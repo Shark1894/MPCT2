@@ -68,6 +68,7 @@ export class RepertoirePanel {
       trainDue: $('train-due'),
       trainAll: $('train-all'),
       trainDrill: $('train-drill'),
+      trainDevDrill: $('train-devdrill'),
       comments: $('comments'),
       tagFilter: $('train-tag'),
       tagFilterBox: $('train-tag-box'),
@@ -103,6 +104,14 @@ export class RepertoirePanel {
         repertoire: this.repertoires.find((r) => r.id === this.repId) ?? null,
         opening: this._opening(),
         tags: this._opening() ? this.tags : [],
+        tag: this.currentTag()?.rest ? this.tags.find((t) => t.id === -this.tagId) : this.currentTag(),
+      }),
+    );
+    e.trainDevDrill.addEventListener('click', () =>
+      this._opening() &&
+      this.onDevDrill?.({
+        opening: this._opening(),
+        tags: this.tags,
         tag: this.currentTag()?.rest ? this.tags.find((t) => t.id === -this.tagId) : this.currentTag(),
       }),
     );
@@ -289,6 +298,8 @@ export class RepertoirePanel {
     this.el.trainDue.disabled = !o || due === 0;
     this.el.trainAll.disabled = !o || lines === 0;
     this.el.trainDrill.disabled = !this.repId || !this.openings.some((x) => x.lines > 0);
+    this.el.trainDevDrill.disabled = !o || o.lines === 0;
+    this.el.trainDevDrill.textContent = o?.deviations_due ? `Deviation drill (${o.deviations_due} due)` : 'Deviation drill';
     if (!o) {
       this.el.openingInfo.textContent = '';
       return;

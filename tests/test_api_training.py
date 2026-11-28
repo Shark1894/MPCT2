@@ -21,10 +21,15 @@ def make_opening(client, rep, name, color, *lines):
     return o, ids
 
 
-def review(client, line_id, attempts, practice=False):
+def review(client, line_id, attempts, practice=False, **extra):
+    """attempts: (ply, uci) or (ply, uci, loss)."""
     return client.post(
         f"/api/lines/{line_id}/reviews",
-        json={"practice": practice, "attempts": [{"ply": p, "uci": u} for p, u in attempts]},
+        json={
+            "practice": practice,
+            "attempts": [{"ply": a[0], "uci": a[1], "loss": a[2] if len(a) > 2 else None} for a in attempts],
+            **extra,
+        },
     )
 
 
@@ -203,3 +208,68 @@ def test_extending_a_line_keeps_history_and_makes_it_due(client, rep, db):
     client.post(f"/api/openings/{o['id']}/lines", json={"moves": CARO + ["c8f5"]})
     due = client.get(f"/api/openings/{o['id']}/training").json()["lines"]
     assert [(d["id"], d["streak"], len(d["moves"])) for d in due] == [(line, 1, 6)]
+
+
+# ---- partial and transposed reviews, alternatives, transpositions -------------------
+
+CARO_ALT = ["e2e4", "c7c6", "d2d4", "d7d5", "b1c3"]  # Black's moves: 2, 4
+
+
+def test_transposed_review_is_neutral(client, rep, db):
+    o, (line,) = make_opening(client, rep, "Caro", "black", CARO)
+    set_review_date(db, line, TODAY)
+    r = review(client, line, [(2, "c7c6"), (4, "e7e6")], transposed=True)
+    assert r.status_code == 201, r.text
+    r = r.json()
+    assert (r["kind"], r["practice"], r["mistakes"], r["streak"], r["next_review_on"]) == ("transposed", True, 0, 0, TODAY.isoformat())
+    assert review(client, line, [(2, "c7c6")], transposed=True).status_code == 422  # must end off the line
+    assert review(client, line, [(2, "c7c5"), (2, "c7c6"), (4, "e7e6")], transposed=True).status_code == 422
+
+
+def test_partial_review_mistakes_count_clean_changes_nothing(client, rep, db):
+    o, (line,) = make_opening(client, rep, "Caro", "black", CARO)
+    for _ in range(4):
+        set_review_date(db, line, TODAY)
+        review(client, line, perfect(CARO, "black"))  # stage 4, due in 14 days
+    r = review(client, line, [(4, "d7d5")], from_ply=4).json()
+    assert (r["kind"], r["streak"], r["early"]) == ("partial", 4, False)
+    assert r["next_review_on"] == (TODAY + timedelta(days=14)).isoformat()
+    assert review(client, line, [(2, "c7c6")], from_ply=4).status_code == 422  # outside the part
+    r = review(client, line, [(2, "c7c6")], to_ply=2).json()  # drill stopped after ply 2: clean
+    assert (r["kind"], r["streak"]) == ("partial", 4)
+    r = review(client, line, [(4, "e7e6"), (4, "d7d5")], from_ply=3).json()
+    assert (r["kind"], r["correct"], r["streak"], r["next_review_on"]) == ("partial", False, 2, TODAY.isoformat())
+
+
+def test_transposition_lookup(client, rep, db):
+    o, (a,) = make_opening(client, rep, "Caro", "black", CARO)
+    o2, (b,) = make_opening(client, rep, "Caro 2", "black", ["d2d4", "c7c6", "e2e4", "d7d5", "b1c3"])
+    fen = "rnbqkbnr/pp1ppppp/2p5/8/3PP3/8/PPP2PPP/RNBQKBNR b KQkq - 0 2"  # 1.e4 c6 2.d4 = 1.d4 c6 2.e4
+    t = client.get(f"/api/openings/{o['id']}/transposition", params={"fen": fen, "exclude_line_id": a}).json()
+    assert t is None  # Black to move here: not a point where the opponent moves next
+    fen = "rnbqkbnr/pp2pppp/2p5/3p4/3PP3/8/PPP2PPP/RNBQKBNR w KQkq - 0 3"  # after ...d5, White to move
+    t = client.get(f"/api/openings/{o['id']}/transposition", params={"fen": fen, "exclude_line_id": a}).json()
+    assert (t["line"]["id"], t["from_ply"], t["opening"]["name"]) == (b, 5, "Caro 2")
+    assert [m["san"] for m in t["line"]["moves"]][-1] == "Nc3"
+    t = client.get(f"/api/openings/{o['id']}/transposition", params={"fen": fen}).json()
+    assert t["line"]["id"] == a  # same opening first
+    assert client.get(f"/api/openings/{o['id']}/transposition", params={"fen": "bad"}).json() is None
+
+
+def test_alternatives_after_three_good_tries(client, rep, db):
+    o, (line,) = make_opening(client, rep, "Caro", "black", CARO)
+    alt = [(2, "c7c6"), (4, "e7e6", 2.0), (4, "d7d5")]  # ...e6 instead of ...d5, within 5%
+    for n in range(1, 4):
+        r = review(client, line, alt).json()
+        assert [a["san"] for a in r["alerts"]] == (["e6"] if n == 3 else [])
+        if n == 3:
+            assert r["alerts"][0]["book_san"] == "d5" and r["alerts"][0]["count"] == 3
+    (a,) = client.get(f"/api/openings/{o['id']}/alternatives").json()
+    assert (a["san"], a["count"], [m["san"] for m in a["book"]], [m["san"] for m in a["path"]]) == ("e6", 3, ["d5"], ["e4", "c6", "d4"])
+    review(client, line, [(2, "c7c6"), (4, "e7e5", 12.0), (4, "d7d5")])  # a bad move doesn't count
+    assert client.post(f"/api/openings/{o['id']}/alternatives/dismiss", json={"position_id": a["position_id"], "uci": "e7e6"}).status_code == 204
+    assert client.get(f"/api/openings/{o['id']}/alternatives").json() == []
+    for n in range(3):
+        r = review(client, line, alt).json()
+    assert [x["san"] for x in r["alerts"]] == ["e6"]  # back after 3 more
+    assert client.get(f"/api/openings/{o['id']}/alternatives").json()[0]["count"] == 6

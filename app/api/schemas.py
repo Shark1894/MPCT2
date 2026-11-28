@@ -37,6 +37,7 @@ class OpeningOut(BaseModel):
     lines: int
     due: int
     next_review_on: date | None
+    deviations_due: int = 0  # missed deviations due for review (deviation drill)
 
 
 class OpeningCopyIn(BaseModel):

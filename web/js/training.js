@@ -3,11 +3,17 @@
 
 import { api } from './api.js';
 import { START_FEN } from './game.js';
+import { MoveChecker, afterMove, isGood } from './move-judge.js';
 import { TrainingSession } from './trainer.js';
 import { confirmDialog, daysFromToday, plural, toast } from './ui.js';
 
 const $ = (id) => document.getElementById(id);
 const OPPONENT_DELAY_MS = 450;
+
+/** "1.d4 c6 2.e4 d5 3.Nc3" from SANs starting at move 1. */
+function movetext(sans) {
+  return sans.map((san, i) => (i % 2 === 0 ? `${i / 2 + 1}.${san}` : san)).join(' ');
+}
 
 function describeReviewDate(isoDate) {
   const days = daysFromToday(isoDate);
@@ -30,6 +36,10 @@ export class TrainingController {
   constructor({ game, board, panel, render, onModeChange, onContinue = () => {} }) {
     Object.assign(this, { game, board, panel, render, onModeChange, onContinue });
     this.session = null;
+    this.checker = new MoveChecker(); // engine verdicts on wrong moves ("good, but not your line")
+    this.checks = []; // pending verdicts for the current line
+    this.busy = false; // waiting for the server (transposition lookup)
+    this.alerts = []; // moves you keep playing instead that reached the threshold this session
     this.voice = null; // HandsFree, set by the page
     this.suspended = null; // a session put aside while playing on against the engine
     this.hintShapes = [];
@@ -51,7 +61,13 @@ export class TrainingController {
       commentsNoteText: $('train-comments-note-text'),
       commentsShow: $('train-comments-show'),
       bookmark: $('train-bookmark'),
+      where: $('train-where'),
+      whereText: $('train-where-text'),
     };
+    this.el.where.addEventListener('click', () => {
+      this.el.whereText.hidden = false;
+      this.el.where.hidden = true;
+    });
     this.el.bookmark.addEventListener('click', () => this.toggleBookmark());
     this.commentsRevealed = false;
     this.el.next.addEventListener('click', () => this.nextLine());
@@ -71,7 +87,7 @@ export class TrainingController {
 
   /** Whether the user may move pieces right now. */
   canMove() {
-    return this.active && !this.session.finished && !this.session.lineComplete() && this.session.isUserTurn();
+    return this.active && !this.busy && !this.session.finished && !this.session.lineComplete() && this.session.isUserTurn();
   }
 
   // ---- session lifecycle ------------------------------------------------
@@ -90,6 +106,7 @@ export class TrainingController {
       return;
     }
     this.suspended = null;
+    this.alerts = [];
     this.session = new TrainingSession(data);
     this.board.setOrientation(data.opening.color);
     this.el.title.textContent = `Training: ${data.opening.name}${label ? ` › ${label}` : tag && !lineId ? ` › ${tag.name}` : ''}`;
@@ -105,6 +122,8 @@ export class TrainingController {
 
   stop() {
     clearTimeout(this.timer);
+    this.checker.stop();
+    this.busy = false;
     this.el.commentsNote.hidden = true;
     this.session = null;
     this.voice?.sessionEnded();
@@ -162,7 +181,8 @@ export class TrainingController {
     clearTimeout(this.timer);
     const s = this.session;
     this.el.end.hidden = true;
-    this.el.progress.textContent = `Line ${s.index + 1} of ${s.total}${s.practice ? ' · practice' : s.retry ? ' · retry' : ''}`;
+    this.checks = [];
+    this.el.progress.textContent = `Line ${s.index + 1} of ${s.total}${s.practice ? ' · practice' : s.retry ? ' · retry' : s.transposedFrom.has(s.line?.id) ? ' · again after a transposition' : ''}`;
     this._setHint(null);
     this.game.load(START_FEN);
     this._message('');
@@ -200,13 +220,39 @@ export class TrainingController {
   }
 
   /** Called by the page when the user drops a piece (promotion already chosen). */
-  onUserMove(from, to, promotion) {
+  async onUserMove(from, to, promotion) {
     const s = this.session;
     if (!this.canMove()) {
       this.render(); // not your turn: put the piece back
       return;
     }
-    const result = s.tryMove(`${from}${to}${promotion ?? ''}`);
+    const uci = `${from}${to}${promotion ?? ''}`;
+    const expected = s.expected();
+    const fenBefore = this.game.fen();
+    const next = uci !== expected.uci ? afterMove(fenBefore, uci) : null;
+    let again = false; // transposing out of this line a second time
+    if (next && (s.canTranspose() || s.transposedFrom.has(s.line.id))) {
+      this.busy = true;
+      let t = null;
+      try {
+        t = await api.transposition(s.opening.id, next.fen, s.line.id);
+      } catch {
+        t = null; // can't tell: treat it as a wrong move
+      }
+      this.busy = false;
+      if (this.session !== s || s.expected() !== expected) return; // stopped or moved on meanwhile
+      if (t && s.canTranspose()) {
+        s.transpose(uci, next.san, t);
+        this._setHint(null);
+        this.game.play(from, to, promotion);
+        this.render();
+        this.voice?.refresh();
+        this._continue();
+        return;
+      }
+      again = Boolean(t);
+    }
+    const result = s.tryMove(uci);
     if (result.correct) {
       this._setHint(null);
       this.game.play(from, to, promotion);
@@ -217,6 +263,13 @@ export class TrainingController {
     }
     this.render(); // snap the piece back
     this._applyComments();
+    if (again) {
+      this._setHint(s.revealMove());
+      this._message(`That transposes into another of your lines again. This line plays ${expected.san} here: play the move shown by the arrow.`, 'wrong');
+      document.dispatchEvent(new CustomEvent('mpct:sound', { detail: 'wrong' }));
+      this.voice?.wrong(s.hint(), expected.san);
+      return;
+    }
     this._setHint(result.hint);
     const tip =
       result.hint?.type === 'move'
@@ -227,6 +280,26 @@ export class TrainingController {
     this._message(`Not the repertoire move. ${tip}`, 'wrong');
     document.dispatchEvent(new CustomEvent('mpct:sound', { detail: 'wrong' }));
     this.voice?.wrong(result.hint, s.expected()?.san);
+    this._checkMove(s, s.attempts.at(-1), fenBefore, uci, tip);
+  }
+
+  /** Ask the engine how good a wrong move was; say so if it was good, and keep the loss for the review. */
+  _checkMove(s, attempt, fen, uci, tip) {
+    const job = this.checker.check(fen, uci, s.color).then((j) => {
+      if (!j || this.session !== s) return;
+      s.setLoss(attempt, j.loss);
+      const still = s.attempts.at(-1) === attempt && s.isUserTurn() && !s.lineComplete();
+      if (still && isGood(j.loss)) {
+        this._message(`Good move (within 5% of the best), but not your line. ${tip}`, 'wrong good-alt');
+      }
+    });
+    this.checks.push(job);
+  }
+
+  /** Wait (briefly) for engine verdicts still running, so their losses go with the review. */
+  async _settleChecks() {
+    if (!this.checks.length) return;
+    await Promise.race([Promise.all(this.checks), new Promise((r) => setTimeout(r, 4000))]);
   }
 
   /** A move said or typed in hands-free mode (already confirmed if it was a wrong one). */
@@ -247,32 +320,62 @@ export class TrainingController {
 
   async _finishLine() {
     const s = this.session;
-    const review = s.review();
+    const reviews = s.reviews();
+    const tr = s.transposition;
     const mistakes = s.mistakes;
     s.recordResult();
     this.render();
     this._message('');
-    let resultText =
-      mistakes === 0 ? '✓ Line complete, no mistakes.' : `✗ Line complete with ${plural(mistakes, 'mistake')}.`;
+    let resultText = tr
+      ? mistakes === 0
+        ? '✓ You transposed into another of your lines and finished it correctly.'
+        : `✗ You transposed into another of your lines and made ${plural(mistakes, 'mistake')} there.`
+      : mistakes === 0
+        ? '✓ Line complete, no mistakes.'
+        : `✗ Line complete with ${plural(mistakes, 'mistake')}.`;
     if (mistakes === 0) setTimeout(() => document.dispatchEvent(new CustomEvent('mpct:sound', { detail: 'success' })), 250);
+    await this._settleChecks();
+    if (this.session !== s) return;
     try {
-      const saved = await api.recordReview(review.lineId, review.practice, review.attempts);
-      resultText += review.practice
-        ? ' Practice run: the schedule is unchanged.'
-        : saved.early && saved.correct
-          ? ` Early review (not due yet): stays at stage ${saved.streak}, ${describeReviewDate(saved.next_review_on)}.`
-          : ` Stage ${saved.streak}, ${describeReviewDate(saved.next_review_on)}.`;
+      const saved = [];
+      for (const rv of reviews) saved.push(await api.recordReview(rv.lineId, rv.practice, rv.attempts, rv));
+      const last = saved.at(-1);
+      if (tr) {
+        resultText += mistakes ? ` That line is ${describeReviewDate(last.next_review_on)}.` : '';
+        resultText += ' This one wasn’t counted: try it again.';
+      } else {
+        resultText += reviews[0].practice
+          ? ' Practice run: the schedule is unchanged.'
+          : last.early && last.correct
+            ? ` Early review (not due yet): stays at stage ${last.streak}, ${describeReviewDate(last.next_review_on)}.`
+            : ` Stage ${last.streak}, ${describeReviewDate(last.next_review_on)}.`;
+      }
+      const alerts = saved.flatMap((x) => x.alerts ?? []);
+      for (const a of alerts) {
+        this.alerts.push(a);
+        resultText += ` You’ve now played ${a.san} instead of ${a.book_san} ${a.count} times: it’s on the Dashboard under “Moves you keep playing instead”.`;
+      }
     } catch (err) {
       resultText += ` (Not saved: ${err.message})`;
     }
     if (this.session !== s) return; // stopped while saving
     this.el.result.textContent = resultText;
     this.el.result.className = `train-result ${mistakes === 0 ? 'good' : 'bad'}`;
+    if (tr) {
+      const moveNo = Math.ceil(tr.ply / 2);
+      const intoSans = tr.into.moves.map((m) => m.san);
+      this.el.whereText.textContent =
+        `Your ${moveNo}${tr.ply % 2 ? '.' : '...'}${tr.san} (this line plays ${tr.bookSan}) reached ${tr.intoOpening.name}: ${movetext(intoSans)}.`;
+    }
+    this.el.where.hidden = !tr;
+    this.el.whereText.hidden = true;
     const last = s.index + 1 >= s.total;
-    this.el.next.textContent = last ? 'Finish' : 'Next line';
+    this.el.next.textContent = s.mustRetry ? 'Try this line again' : last ? 'Finish' : 'Next line';
+    this.el.retry.hidden = s.mustRetry;
+    this.el.continue.hidden = s.mustRetry;
     this.el.end.hidden = false;
     this.el.next.focus();
-    this.voice?.lineFinished(resultText, last);
+    this.voice?.lineFinished(resultText, last && !s.mustRetry);
   }
 
   retryLine() {
@@ -282,6 +385,10 @@ export class TrainingController {
 
   nextLine() {
     const s = this.session;
+    if (s.mustRetry) {
+      this.retryLine(); // after a transposition the line has to be tried again
+      return;
+    }
     s.nextLine();
     if (s.finished) {
       this._showSummary();
@@ -300,7 +407,10 @@ export class TrainingController {
     $('train-summary-text').textContent =
       `${plural(sum.reviewed, 'line')} reviewed: ${sum.correct} correct` +
       (sum.fixed ? ` (${sum.fixed} on a retry)` : '') +
-      (sum.failed ? `, ${sum.failed} to repeat (due again today).` : '.');
+      (sum.failed ? `, ${sum.failed} to repeat (due again today).` : '.') +
+      (this.alerts.length
+        ? ` New on the Dashboard under “Moves you keep playing instead”: ${this.alerts.map((a) => `${a.san} for ${a.book_san}`).join(', ')}.`
+        : '');
     this.el.done.focus();
     this.voice?.summary($('train-summary-text').textContent);
   }

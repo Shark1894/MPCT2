@@ -73,8 +73,22 @@ export const api = {
           ? { line_id: lineId }
           : { mode, ...tagParams(tagId) },
     }),
-  recordReview: (lineId, practice, attempts) =>
-    request('POST', `/lines/${lineId}/reviews`, { body: { practice, attempts } }),
+  recordReview: (lineId, practice, attempts, { fromPly = null, toPly = null, transposed = false } = {}) =>
+    request('POST', `/lines/${lineId}/reviews`, {
+      body: { practice, attempts, ...(fromPly ? { from_ply: fromPly } : {}), ...(toPly ? { to_ply: toPly } : {}), ...(transposed ? { transposed } : {}) },
+    }),
+  transposition: (openingId, fen, excludeLineId = null) =>
+    request('GET', `/openings/${openingId}/transposition`, { params: { fen, ...(excludeLineId ? { exclude_line_id: excludeLineId } : {}) } }),
+  alternatives: (openingId) => request('GET', `/openings/${openingId}/alternatives`),
+  deviationDrill: (openingId, { tagId = null, count = 10 } = {}) =>
+    request('GET', `/openings/${openingId}/deviation-drill`, { params: { count, ...(tagId ? { tag_id: tagId } : {}) } }),
+  recordDeviation: (body) => request('POST', '/deviations', { body }),
+  reviewDeviation: (id, body) => request('POST', `/deviations/${id}/reviews`, { body }),
+  deviations: (openingId) => request('GET', `/openings/${openingId}/deviations`),
+  removeDeviation: (id) => request('DELETE', `/deviations/${id}`),
+  addDeviation: (id, uci) => request('POST', `/deviations/${id}/add`, { body: { uci } }),
+  dismissAlternative: (openingId, positionId, uci) =>
+    request('POST', `/openings/${openingId}/alternatives/dismiss`, { body: { position_id: positionId, uci } }),
 
   dashboard: (openingId, tagId = null) =>
     request('GET', `/openings/${openingId}/dashboard`, { params: tagParams(tagId) }),

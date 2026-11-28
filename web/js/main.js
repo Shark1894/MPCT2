@@ -7,6 +7,7 @@ import { renderMoveList } from './movelist.js';
 import { RepertoirePanel } from './repertoire.js';
 import { TrainingController } from './training.js';
 import { DrillController } from './drill.js';
+import { DeviationDrill } from './devdrill.js';
 import { DashboardView } from './dashboard.js';
 import { AnalysisPanel } from './analysis.js';
 import { GamePanel, GamesView } from './games.js';
@@ -64,6 +65,7 @@ const repertoire = new RepertoirePanel({
   onShowTag: (tag) => showTagPosition(tag),
 });
 repertoire.onDrill = (scope) => startDrill(scope);
+repertoire.onDevDrill = (scope) => startDevDrill(scope);
 
 /**
  * Move the board to a branch tag's position. If the moves on the board already pass through
@@ -189,8 +191,25 @@ async function startDrill(scope) {
   await drill.setup(scope);
 }
 
+const devDrill = new DeviationDrill({
+  game,
+  board,
+  render: () => render(),
+  onModeChange: (active) => {
+    trainingMode(active, 'Drill');
+    if (!active) repertoire.reloadOpenings?.();
+  },
+});
+
+async function startDevDrill(scope) {
+  if (puzzles.active) puzzles.stop();
+  if (drill.active) drill.stop();
+  if (!(await startBoardMode())) return;
+  await devDrill.setup(scope);
+}
+
 /** The board belongs to a training line, a drilled position or an unsolved puzzle: no navigation or free moves. */
-const locked = () => trainer.active || drill.active || puzzles.locked || courseTrainer.locked || endgameTrainer.locked;
+const locked = () => trainer.active || drill.active || devDrill.active || puzzles.locked || courseTrainer.locked || endgameTrainer.locked;
 
 const puzzlesView = new PuzzlesView({
   onStart: async (theme, opening = '') => {
@@ -281,6 +300,7 @@ function currentActivity() {
   if (view !== 'board') return null; // the Training hub and Stats are for choosing and looking, not training
   if (trainer.active) return a('openings', 'opening-training', openingName());
   if (drill.active) return a('openings', 'position-drill', openingName());
+  if (devDrill.active) return a('openings', 'deviation-drill', openingName());
   if (puzzles.active) return a('tactics', puzzles.mode === 'mine' ? 'puzzles-mine' : 'puzzles-rated');
   if (courseTrainer.active) {
     if (courseTrainer.wp) return a('tactics', 'woodpecker', courseTrainer.wp.course ?? null);
@@ -468,6 +488,7 @@ async function startBoardMode() {
 async function startTraining(opening, mode, lineId, tag, label) {
   if (puzzles.active) puzzles.stop();
   if (drill.active) drill.stop();
+  if (devDrill.active) devDrill.stop();
   if (!(await startBoardMode())) return;
   trainer.start(opening, mode, lineId, tag, label);
 }
@@ -483,7 +504,7 @@ function setView(next) {
     coursesView.showPuzzles('rated');
     next = 'courses';
   }
-  if (next !== 'board' && (trainer.active || drill.active || puzzles.active || courseTrainer.active || endgameTrainer.active)) return;
+  if (next !== 'board' && (trainer.active || drill.active || devDrill.active || puzzles.active || courseTrainer.active || endgameTrainer.active)) return;
   view = next;
   for (const [name, sel] of Object.entries(VIEWS)) {
     document.querySelector(sel).hidden = view !== name;
@@ -541,7 +562,7 @@ function moveSound() {
 function render() {
   moveSound();
   board.show(game, {
-    canMove: trainer.active ? trainer.canMove() : drill.active ? drill.canMove() : puzzles.locked ? puzzles.canMove() : courseTrainer.locked ? courseTrainer.canMove() : endgameTrainer.locked ? endgameTrainer.canMove() : play?.active ? play.canMove() : true,
+    canMove: trainer.active ? trainer.canMove() : drill.active ? drill.canMove() : devDrill.active ? devDrill.canMove() : puzzles.locked ? puzzles.canMove() : courseTrainer.locked ? courseTrainer.canMove() : endgameTrainer.locked ? endgameTrainer.canMove() : play?.active ? play.canMove() : true,
   });
   const status = game.status();
   const passed = game.hasPass(game.ply);
@@ -614,6 +635,10 @@ async function onBoardMove(from, to) {
   }
   if (drill.active) {
     drill.onUserMove(from, to, promotion);
+    return;
+  }
+  if (devDrill.active) {
+    devDrill.onUserMove(from, to, promotion);
     return;
   }
   if (puzzles.locked) {
@@ -782,4 +807,4 @@ repertoire.init().then(async () => {
 });
 
 // Expose for debugging in the browser console.
-window.mpct = { practicalView, statsView, timeTracking, currentActivity, game, board, sounds, repertoire, trainer, drill, puzzles, puzzlesView, courseTrainer, coursesView, endgameTrainer, dashboard, wildView, setView, render, analysis, gamePanel, gamesView, play, review, savedEval, masters, myGames, lichessGames, handsFree: trainer.voice };
+window.mpct = { practicalView, statsView, timeTracking, currentActivity, game, board, sounds, repertoire, trainer, drill, devDrill, puzzles, puzzlesView, courseTrainer, coursesView, endgameTrainer, dashboard, wildView, setView, render, analysis, gamePanel, gamesView, play, review, savedEval, masters, myGames, lichessGames, handsFree: trainer.voice };

@@ -221,3 +221,76 @@ test('undo only reaches the move still to play', () => {
   assert.equal(s.canUndoMistake(), false); // that mistake was on a move already played
   assert.equal(s.mistakes, 1);
 });
+
+// ---- transpositions ----------------------------------------------------------
+
+const CARO2 = mv('d2d4', 'c7c6', 'e2e4', 'd7d5', 'b1c3', 'd5e4');
+
+test('transposing into another line: carry on in it, line A neutral and tried again', () => {
+  const s = session('black', CARO);
+  s.opponentMove(); // 1.e4
+  assert.ok(s.canTranspose());
+  s.tryMove('c7c6');
+  s.opponentMove(); // 2.d4
+  // suppose ...d5 were a different move reaching line B's position after 4 plies
+  s.transpose('d7d6', 'd6', { opening: { id: 2, name: 'Caro 2' }, line: { id: 9, streak: 0, moves: CARO2 }, from_ply: 5 });
+  assert.equal(s.line.id, 9);
+  assert.equal(s.baseLine.id, 1);
+  assert.equal(s.expected().uci, 'b1c3');
+  assert.ok(!s.isUserTurn());
+  s.opponentMove();
+  assert.equal(s.tryMove('d5e4').correct, true);
+  assert.ok(s.lineComplete());
+  const [a, b] = s.reviews();
+  assert.deepEqual(a, { lineId: 1, practice: false, transposed: true, attempts: [{ ply: 2, uci: 'c7c6' }, { ply: 4, uci: 'd7d6' }] });
+  assert.deepEqual(b, { lineId: 9, practice: false, fromPly: 5, attempts: [{ ply: 6, uci: 'd5e4' }] });
+  s.recordResult();
+  assert.ok(s.mustRetry);
+  assert.deepEqual(s.results, []); // neither line counted
+  s.retryLine();
+  assert.equal(s.line.id, 1);
+  assert.ok(!s.practice && !s.mustRetry && !s.transposition);
+  s.opponentMove();
+  s.tryMove('c7c6');
+  s.opponentMove();
+  assert.ok(!s.canTranspose()); // a second transposition out of A is a miss
+});
+
+test('a mistake in the line transposed into counts against that line only', () => {
+  const s = session('black', CARO);
+  s.opponentMove();
+  s.tryMove('c7c6');
+  s.opponentMove();
+  s.transpose('d7d6', 'd6', { opening: { id: 2, name: 'Caro 2' }, line: { id: 9, streak: 3, moves: CARO2 }, from_ply: 5 });
+  s.opponentMove();
+  assert.equal(s.tryMove('g8f6').correct, false);
+  s.tryMove('d5e4');
+  s.recordResult();
+  assert.deepEqual(s.results.map((r) => [r.lineId, r.correct]), [[9, false]]);
+  assert.ok(s.mustRetry);
+});
+
+test('no transposition after a mistake or in practice', () => {
+  const s = session('black', CARO);
+  s.opponentMove();
+  s.tryMove('c7c5');
+  assert.ok(!s.canTranspose());
+  s.tryMove('c7c6');
+  s.opponentMove();
+  assert.ok(!s.canTranspose()); // a mistake earlier in the line
+  const p = session('black', CARO);
+  p.startLine(true);
+  p.opponentMove();
+  assert.ok(!p.canTranspose());
+});
+
+test('engine losses are attached to tries', () => {
+  const s = session('black', CARO);
+  s.opponentMove();
+  s.tryMove('c7c5');
+  const a = s.attempts.at(-1);
+  s.setLoss(a, 3.2);
+  assert.deepEqual(s.review().attempts[0], { ply: 2, uci: 'c7c5', loss: 3.2 });
+  s.setLoss({ ply: 2, uci: 'x' }, 1); // not one of the session's: ignored
+  assert.equal(s.revealMove().type, 'move');
+});

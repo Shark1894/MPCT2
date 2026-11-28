@@ -18,7 +18,7 @@ from fastapi.staticfiles import StaticFiles
 
 from app import __version__
 from app import wild_fetch
-from app.api import bookmarks, course_import, courses, dashboard, endgames, time_spent, drill, evals, gaps, game_puzzles, games, lichess, masters, practical, puzzles, repertoires, studies, tags, training, wild
+from app.api import bookmarks, course_import, courses, dashboard, deviations, endgames, time_spent, drill, evals, gaps, game_puzzles, games, lichess, masters, practical, puzzles, repertoires, studies, tags, training, wild
 from app.config import settings
 from app.core.positions import InvalidLine, InvalidPosition
 from app.db.session import DatabaseNotConfigured, database_status
@@ -28,6 +28,7 @@ from app.repositories.game_puzzles import InvalidGameReview
 from app.repositories.puzzles import InvalidPuzzle, PuzzlesUnavailable
 from app.repositories.training import InvalidReview
 from app.repositories.drill import InvalidDrill
+from app.repositories.deviations import InvalidDeviation
 from app.repositories.courses import InvalidCourse
 from app.repositories.endgames import InvalidAttempt
 from app.repositories.studies import InvalidStudies
@@ -104,6 +105,7 @@ def create_app() -> FastAPI:
     app.add_exception_handler(InvalidPuzzle, _error(422))
     app.add_exception_handler(InvalidReview, _error(422))
     app.add_exception_handler(InvalidDrill, _error(422))
+    app.add_exception_handler(InvalidDeviation, _error(422))
     app.add_exception_handler(InvalidCourse, _error(422))
     app.add_exception_handler(InvalidAttempt, _error(422))
     app.add_exception_handler(InvalidStudies, _error(422))
@@ -142,6 +144,7 @@ def create_app() -> FastAPI:
     app.include_router(time_spent.router)
     app.include_router(training.router)
     app.include_router(drill.router)
+    app.include_router(deviations.router)
     app.include_router(gaps.router)
     app.include_router(masters.router)
     app.include_router(dashboard.router)

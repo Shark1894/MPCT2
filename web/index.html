@@ -150,6 +150,7 @@
           </p>
           <div id="train-end" class="train-end" hidden>
             <p id="train-result" class="train-result" aria-live="polite"></p>
+            <p class="train-where"><button id="train-where" type="button" class="small link-button" hidden>Show where</button><span id="train-where-text" hidden></span></p>
             <div class="train-end-actions">
               <button id="train-next" type="button" class="primary">Next line</button>
               <button id="train-retry" type="button" title="Practise this line again (doesn't change the schedule)">Retry</button>
@@ -185,6 +186,27 @@
             <div class="train-end-actions">
               <button id="drill-again" type="button" class="primary">Drill missed again</button>
               <button id="drill-done" type="button">Done</button>
+            </div>
+          </div>
+        </div>
+
+        <div id="devdrill" class="training drill" hidden>
+          <div class="train-head">
+            <h2 id="devdrill-title">Deviation drill</h2>
+            <button id="devdrill-stop" type="button" class="small">Stop</button>
+          </div>
+          <p id="devdrill-progress" class="meta"></p>
+          <p id="devdrill-message" class="train-message" aria-live="polite"></p>
+          <div id="devdrill-end" class="train-end" hidden>
+            <p id="devdrill-result" class="train-result" aria-live="polite"></p>
+            <div class="train-end-actions">
+              <button id="devdrill-next" type="button" class="primary">Next</button>
+            </div>
+          </div>
+          <div id="devdrill-summary" class="train-summary" hidden>
+            <p id="devdrill-summary-text"></p>
+            <div class="train-end-actions">
+              <button id="devdrill-done" type="button" class="primary">Done</button>
             </div>
           </div>
         </div>
@@ -288,6 +310,7 @@
             <button id="train-due" type="button" class="primary">Train due</button>
             <button id="train-all" type="button">Train all</button>
             <button id="train-drill" type="button" class="train-drill" title="Random positions from your repertoire, without the moves that led there (practice)">Position drill</button>
+            <button id="train-devdrill" type="button" class="train-drill" title="Play your lines while the app sometimes leaves your repertoire: spot it and reply well">Deviation drill</button>
           </div>
           <details class="manage">
             <summary>Manage repertoire and opening</summary>
@@ -454,6 +477,7 @@
         <button id="dash-tab-lines" type="button" role="tab" class="dash-tab" data-pane="lines" aria-controls="dash-pane-lines">Lines</button>
         <button id="dash-tab-progress" type="button" role="tab" class="dash-tab" data-pane="progress" aria-controls="dash-pane-progress">Progress</button>
         <button id="dash-tab-gaps" type="button" role="tab" class="dash-tab" data-pane="gaps" aria-controls="dash-pane-gaps">Gaps</button>
+        <button id="dash-tab-deviations" type="button" role="tab" class="dash-tab" data-pane="deviations" aria-controls="dash-pane-deviations">Deviations</button>
       </nav>
 
       <div id="dash-pane-overview" class="dash-pane" role="tabpanel" aria-labelledby="dash-tab-overview">
@@ -552,6 +576,23 @@
           <ol id="gaps-list" class="pp-list gaps-list"></ol>
           <p id="gaps-empty" class="meta" hidden></p>
           <button id="gaps-more" type="button" class="small" hidden>Show more</button>
+        </section>
+      </div>
+
+      <div id="dash-pane-deviations" class="dash-pane" role="tabpanel" aria-labelledby="dash-tab-deviations" hidden>
+        <section class="dash-card dev-card" aria-labelledby="dev-title">
+          <div class="gaps-head">
+            <h2 id="dev-title" class="dash-h">Deviations faced <span class="meta">from the deviation drill</span></h2>
+            <div id="dev-filters" class="tr-chips" role="group" aria-label="Show"></div>
+          </div>
+          <p id="dev-status" class="meta" aria-live="polite"></p>
+          <ol id="dev-list" class="pp-list dev-list"></ol>
+          <button id="dev-more" type="button" class="small" hidden>Show more</button>
+        </section>
+        <section class="dash-card alt-card" aria-labelledby="alt-title">
+          <h2 id="alt-title" class="dash-h">Moves you keep playing instead <span class="meta">good moves that aren’t your line</span></h2>
+          <p id="alt-status" class="meta"></p>
+          <ol id="alt-list" class="pp-list alt-list"></ol>
         </section>
       </div>
 
