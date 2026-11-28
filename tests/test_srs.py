@@ -89,3 +89,17 @@ def test_refit_and_reset(client, db):
     assert s["fitted"] and s["fitted_reviews"] == 3 and s["fitted_at"]
     s = client.post("/api/srs/reset").json()
     assert not s["fitted"] and s["fitted_reviews"] is None
+
+
+def test_refit_recomputes_past_predictions(client, db):
+    line = make_line(client)
+    for _ in range(3):
+        make_due(db, line)
+        good(client, line)
+    backdate(db, line, [59, 57, 46])
+    with db.begin() as conn:  # pretend the stored predictions came from another model
+        conn.execute(text("UPDATE line_reviews SET recall = 0.5 WHERE recall IS NOT NULL"))
+    client.patch("/api/srs", json={"retention": 0.9})  # any change rebuilds
+    with db.connect() as conn:
+        recalls = conn.execute(text("SELECT recall FROM line_reviews ORDER BY reviewed_at")).scalars().all()
+    assert recalls[0] is None and all(r > 0.8 for r in recalls[1:])

@@ -70,16 +70,17 @@ def counted_reviews(s: Session) -> int:
     return s.scalar(select(func.count(LineReview.id)).where(counted_filter())) or 0
 
 
-def histories(s: Session) -> dict[int, list[tuple[date, int]]]:
-    """Every line's counted reviews: line id -> [(date, rating)] in order."""
+def histories(s: Session, with_ids: bool = False) -> dict[int, list]:
+    """Every line's counted reviews: line id -> [(date, rating)] in order (with_ids: the review's
+    id as a third item)."""
     rows = s.execute(
-        select(LineReview.line_id, cast(LineReview.reviewed_at, Date), LineReview.correct)
+        select(LineReview.line_id, cast(LineReview.reviewed_at, Date), LineReview.correct, LineReview.id)
         .where(counted_filter())
         .order_by(LineReview.line_id, LineReview.reviewed_at, LineReview.id)
     ).all()
-    out: dict[int, list[tuple[date, int]]] = {}
-    for line_id, day, correct in rows:
-        out.setdefault(line_id, []).append((day, srs.rating_for(correct)))
+    out: dict[int, list] = {}
+    for line_id, day, correct, rid in rows:
+        out.setdefault(line_id, []).append((day, srs.rating_for(correct), rid) if with_ids else (day, srs.rating_for(correct)))
     return out
 
 
@@ -90,7 +91,7 @@ def refit(s: Session) -> dict:
     v = _raw(s)
     v.update(parameters=list(params), fitted_at=datetime.now(timezone.utc).isoformat(), fitted_reviews=sum(map(len, hist.values())))
     _save(s, v)
-    rebuild(s, hist)
+    rebuild(s)
     return info(s)
 
 
@@ -106,19 +107,30 @@ def reset(s: Session) -> dict:
 
 def rebuild(s: Session, hist: dict | None = None) -> int:
     """Recompute every reviewed line's memory and due date from its history with the current
-    settings (after a refit or a change of target / maximum wait). Returns lines updated."""
+    settings (after a refit or a change of target / maximum wait), and each past review's
+    predicted recall and memory, so the recall card compares against the current model.
+    Returns lines updated."""
+    from sqlalchemy import update
+
     from app.db.models import Line
 
-    hist = histories(s) if hist is None else hist
+    hist = histories(s, with_ids=True)
     scheduler = srs.Scheduler(get(s))
     lines = {line.id: line for line in s.scalars(select(Line).where(Line.id.in_(list(hist) or [-1])))}
+    review_rows = []
     for line_id, history in hist.items():
+        results = srs.replay([(d, r) for d, r, _ in history], scheduler)
+        for (_, _, rid), (recall, memory, _) in zip(history, results):
+            review_rows.append({"id": rid, "recall": recall, "stability": memory.stability, "difficulty": memory.difficulty})
         line = lines.get(line_id)
         if line is None:
             continue
-        _, memory, interval = srs.replay(history, scheduler)[-1]
+        _, memory, interval = results[-1]
         last = history[-1][0]
         line.srs_stability, line.srs_difficulty, line.srs_reviewed_on = memory.stability, memory.difficulty, last
         line.next_review_on = scheduler.due_on(interval, last)
+    s.flush()
+    if review_rows:
+        s.execute(update(LineReview), review_rows)
     s.flush()
     return len(lines)
