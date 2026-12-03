@@ -121,6 +121,31 @@ export function formDialog({ title, message = '', fields = [], submit = 'Save', 
   });
 }
 
+/** Show a read-only modal: a title, some nodes and a Close button. Resolves when closed. */
+export function infoDialog(title, nodes = []) {
+  const dlg = getDialog();
+  dlg.innerHTML = '';
+  const form = document.createElement('form');
+  form.method = 'dialog';
+  form.className = 'modal-info';
+  const h = document.createElement('h2');
+  h.textContent = title;
+  const actions = document.createElement('div');
+  actions.className = 'modal-actions';
+  const close = document.createElement('button');
+  close.type = 'submit';
+  close.className = 'primary';
+  close.textContent = 'Close';
+  actions.appendChild(close);
+  form.append(h, ...nodes, actions);
+  dlg.appendChild(form);
+  return new Promise((resolve) => {
+    dlg.addEventListener('close', () => resolve(), { once: true });
+    dlg.showModal();
+    close.focus();
+  });
+}
+
 export async function confirmDialog(title, message, confirmLabel = 'Delete') {
   return (await formDialog({ title, message, submit: confirmLabel, danger: true })) !== null;
 }

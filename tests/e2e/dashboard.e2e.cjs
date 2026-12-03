@@ -77,7 +77,17 @@ const rows = (p) => p.$$eval('#dash-lines .dash-line', (els) => els.map((e) => e
   const days = Math.round((new Date(advApi.next_review_on) - new Date(new Date().toISOString().slice(0, 10))) / 864e5);
   const dueText = await adv.locator('.dash-due').textContent();
   check(dueText === (days === 1 ? 'Tomorrow' : `In ${days} days`), `next review shown relative (${days} days): ` + dueText);
-  check((await adv.locator('.dash-streak').textContent()) === `Stage ${advApi.streak}`, 'stage shown');
+  check((await adv.locator('.dash-stage').textContent()) === `Stage ${advApi.streak}`, 'stage shown');
+  check((await adv.locator('.dash-recall').textContent()) === `${Math.round(advApi.recall * 100)}% recall`, 'recall now shown');
+  await adv.locator('.dash-streak').click();
+  await page.waitForSelector('dialog.modal[open] .memory-facts');
+  const memText = await page.textContent('dialog.modal[open]');
+  check(/Line memory/.test(memText) && /Stability/.test(memText) && /Difficulty/.test(memText), 'memory dialog opens from the stage');
+  const histRows = await page.$$eval('dialog.modal[open] .memory-table tbody tr', (rs) => rs.length);
+  check(histRows >= 4, `memory dialog lists the reviews (${histRows})`);
+  await page.click('dialog.modal[open] button[type=submit]');
+  await page.waitForSelector('dialog.modal[open]', { state: 'detached', timeout: 3000 }).catch(() => {});
+  check(!(await page.$('dialog.modal[open]')), 'memory dialog closes');
   const dots = await adv.locator('.dot').evaluateAll((els) => els.map((e) => e.className.replace('dot ', '')));
   check(JSON.stringify(dots) === '["empty","good","bad","good","good"]', 'last 5 results, oldest first: ' + dots);
   const classic = page.locator('.dash-line', { hasText: '3.Nc3 dxe4' });

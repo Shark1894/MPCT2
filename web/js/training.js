@@ -6,6 +6,8 @@ import { START_FEN } from './game.js';
 import { MoveChecker, afterMove, isGood } from './move-judge.js';
 import { TrainingSession } from './trainer.js';
 import { confirmDialog, daysFromToday, plural, toast } from './ui.js';
+import { memorySummary } from './memory-core.js';
+import { showLineMemory } from './memory.js';
 
 const $ = (id) => document.getElementById(id);
 const OPPONENT_DELAY_MS = 450;
@@ -63,7 +65,14 @@ export class TrainingController {
       bookmark: $('train-bookmark'),
       where: $('train-where'),
       whereText: $('train-where-text'),
+      memory: $('train-memory'),
+      memoryText: $('train-memory-text'),
+      memoryDetails: $('train-memory-details'),
     };
+    this.memoryLine = null; // {id, label} of the line whose memory the end card shows
+    this.el.memoryDetails.addEventListener('click', () => {
+      if (this.memoryLine) showLineMemory(this.memoryLine.id, this.memoryLine.label);
+    });
     this.el.where.addEventListener('click', () => {
       this.el.whereText.hidden = false;
       this.el.where.hidden = true;
@@ -326,6 +335,8 @@ export class TrainingController {
     s.recordResult();
     this.render();
     this._message('');
+    const lineSans = s.baseLine?.moves?.map((m) => m.san) ?? [];
+    let memoryText = '';
     let resultText = tr
       ? mistakes === 0
         ? '✓ You transposed into another of your lines and finished it correctly.'
@@ -350,6 +361,8 @@ export class TrainingController {
             ? ` Early review (not due yet): stays at stage ${last.streak}, ${describeReviewDate(last.next_review_on)}.`
             : ` Stage ${last.streak}, ${describeReviewDate(last.next_review_on)}.`;
       }
+      if (!tr) memoryText = memorySummary(last);
+      this.memoryLine = { id: last.line_id, label: movetext(lineSans) };
       const alerts = saved.flatMap((x) => x.alerts ?? []);
       for (const a of alerts) {
         this.alerts.push(a);
@@ -360,6 +373,9 @@ export class TrainingController {
     }
     if (this.session !== s) return; // stopped while saving
     this.el.result.textContent = resultText;
+    // Kept out of resultText, which hands-free mode reads aloud.
+    this.el.memoryText.textContent = memoryText;
+    this.el.memory.hidden = !memoryText;
     this.el.result.className = `train-result ${mistakes === 0 ? 'good' : 'bad'}`;
     if (tr) {
       const moveNo = Math.ceil(tr.ply / 2);

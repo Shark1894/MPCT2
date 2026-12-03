@@ -48,7 +48,17 @@ def dashboard(s: Session, opening_id: int, tag_id: int | None = None, rest: bool
 
     from app.repositories.insights import branch_breakdown, forecast, mastery, problem_positions, reviewed_line_ids
 
+    from app.core import srs
+    from app.repositories import srs_settings
+
     today = date.today()
+    scheduler = srs.Scheduler(srs_settings.get(s))
+
+    def recall_now(line):
+        if not line.srs_stability or not line.srs_reviewed_on:
+            return None
+        return scheduler.retrievability(srs.Memory(line.srs_stability, line.srs_difficulty), (today - line.srs_reviewed_on).days)
+
     reviewed = reviewed_line_ids(s, ids)
     total_reviews = sum(len(h) for h in history.values())
     total_correct = sum(1 for h in history.values() for correct, _ in h if correct)
@@ -75,6 +85,8 @@ def dashboard(s: Session, opening_id: int, tag_id: int | None = None, rest: bool
                 "moves": [m["san"] for m in moves.get(line.id, [])],
                 "next_review_on": line.next_review_on,
                 "streak": streaks[line.id],
+                "stability": line.srs_stability,
+                "recall": recall_now(line),
                 "recent": [correct for correct, _ in history[line.id][-RECENT:]],  # oldest first
                 "reviews": len(history[line.id]),
                 "correct": sum(1 for correct, _ in history[line.id] if correct),

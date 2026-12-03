@@ -55,6 +55,7 @@ The full plan, decisions and data model are in the project's
 | — | Training: good-move-but-not-your-line message, transpositions into your other lines, moves you keep playing instead | Done |
 | — | Deviation drill: the app plays your lines and sometimes leaves your repertoire; Dashboard › Deviations | Done |
 | — | FSRS scheduling for lines (target recall, longest wait, fit to your history); recall card: predicted vs actual | Done |
+| — | Line memory: FSRS numbers on the end-of-line card, per-line memory dialog, sort by lowest recall now | Done |
 
 ## Using the board
 
@@ -244,6 +245,14 @@ API: `GET/POST /api/openings/{id}/tags` (`{"name", "fen"}`), `PATCH/DELETE /api/
   after. Migration f6b8d0e2a4c7 worked these out from the history with FSRS's defaults, which also reset every
   reviewed line's next review date. Puzzles from your games and missed deviations still use the old stage ladder
   (`app/core/scheduling.py`).
+- **Line memory**: the end-of-line card adds a line on the memory (e.g. "Memory now lasts 0.8 days (was 0.4 days).
+  Predicted recall going in: 99%, the same day as the last review.") with a reason when it barely moved (same-day
+  review, a mistake, or not close to forgetting). **Details** there, or the stage cell on Dashboard › Lines (which
+  also shows predicted recall today), opens a dialog: stage, recall now, stability, difficulty, last counted review,
+  next review, why it's due then (target, under a day → tomorrow, capped at the longest wait, default parameters) and
+  the review history with each review's predicted recall going in and stability after (`GET /api/lines/{id}/memory`).
+  Lines can be sorted by **Lowest recall now**. The review response also carries `stability_before`, `difficulty`,
+  `days_since` and `counted`; dashboard lines carry `stability` and `recall`.
 - Stats › Opening recall › **Scheduling**: target (80/85/90/95%), longest wait (1–12 months), **Fit to my history**
   (fits FSRS's 21 parameters to your counted reviews, then works out every line's next review again) and **Back to
   defaults**. Settings live in `app_settings` key `srs`; `GET|PATCH /api/srs`, `POST /api/srs/refit`, `/reset`.

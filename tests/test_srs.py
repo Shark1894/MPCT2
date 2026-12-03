@@ -103,3 +103,54 @@ def test_refit_recomputes_past_predictions(client, db):
     with db.connect() as conn:
         recalls = conn.execute(text("SELECT recall FROM line_reviews ORDER BY reviewed_at")).scalars().all()
     assert recalls[0] is None and all(r > 0.8 for r in recalls[1:])
+
+
+def bad(client, line):
+    return client.post(
+        f"/api/lines/{line}/reviews", json={"attempts": [{"ply": 2, "uci": "e7e6"}, {"ply": 2, "uci": "c7c6"}, {"ply": 4, "uci": "d7d5"}]}
+    ).json()
+
+
+def test_review_reports_memory_before_and_after(client, db):
+    line = make_line(client)
+    first = good(client, line)
+    assert first["counted"] and first["stability_before"] is None and first["days_since"] is None
+    assert 2 < first["stability"] < 2.5 and 1 <= first["difficulty"] <= 10
+    miss = bad(client, line)  # early, but a mistake counts
+    assert miss["counted"] and miss["stability_before"] == first["stability"] and miss["days_since"] == 0
+    retry = good(client, line)  # same-day relearn: stability barely recovers, so due tomorrow
+    assert retry["kind"] == "relearn" and retry["counted"] and retry["stability_before"] == miss["stability"]
+    assert retry["stability"] < first["stability"] and retry["streak"] == 0
+    again = good(client, line)  # early clean run: memory untouched
+    assert not again["counted"] and again["stability"] == retry["stability"]
+
+
+def test_line_memory(client, db):
+    line = make_line(client)
+    m = client.get(f"/api/lines/{line}/memory").json()
+    assert m["stability"] is None and m["recall_now"] is None and m["reviews"] == [] and m["retention"] == 0.9
+    good(client, line)
+    bad(client, line)
+    good(client, line)
+    m = client.get(f"/api/lines/{line}/memory").json()
+    assert [r["kind"] for r in m["reviews"]] == ["relearn", "early", "due"]  # newest first
+    assert [r["rating"] for r in m["reviews"]] == [srs.GOOD, srs.AGAIN, srs.GOOD]
+    assert m["days_since"] == 0 and m["recall_now"] > 0.99 and m["stage"] == 0 and not m["fitted"]
+    assert m["reviews"][0]["stability"] == m["stability"]
+    assert 0.85 < m["recall_at_due"] <= 0.95  # due when recall reaches the target (rounded to whole days)
+    with db.begin() as conn:  # ten days later
+        conn.execute(text("UPDATE lines SET srs_reviewed_on = srs_reviewed_on - 10, next_review_on = next_review_on - 10 WHERE id = :id"), {"id": line})
+    m = client.get(f"/api/lines/{line}/memory").json()
+    assert m["days_since"] == 10 and m["recall_now"] < 0.9
+    assert client.get("/api/lines/999999/memory").status_code == 404
+
+
+def test_dashboard_lines_carry_recall(client, db):
+    line = make_line(client)
+    rep = client.get("/api/repertoires").json()[0]
+    opening = client.get(f"/api/repertoires/{rep['id']}/openings").json()[0]
+    row = client.get(f"/api/openings/{opening['id']}/dashboard").json()["lines"][0]
+    assert row["recall"] is None and row["stability"] is None
+    good(client, line)
+    row = client.get(f"/api/openings/{opening['id']}/dashboard").json()["lines"][0]
+    assert row["recall"] > 0.99 and row["stability"] > 2

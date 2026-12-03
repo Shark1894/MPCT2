@@ -90,6 +90,7 @@ export const api = {
   dismissAlternative: (openingId, positionId, uci) =>
     request('POST', `/openings/${openingId}/alternatives/dismiss`, { body: { position_id: positionId, uci } }),
 
+  lineMemory: (lineId) => request('GET', `/lines/${lineId}/memory`),
   dashboard: (openingId, tagId = null) =>
     request('GET', `/openings/${openingId}/dashboard`, { params: tagParams(tagId) }),
 

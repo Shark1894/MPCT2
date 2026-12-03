@@ -1,6 +1,6 @@
 """Training API: lines to review and recording finished reviews."""
 
-from datetime import date
+from datetime import date, datetime
 from typing import Annotated, Literal
 
 from fastapi import APIRouter, Depends, Query, Response
@@ -68,6 +68,10 @@ class ReviewOut(BaseModel):
     next_review_on: date
     recall: float | None  # predicted chance of a perfect run before this review (counted reviews)
     stability: float | None  # days until the predicted chance falls to 90%
+    stability_before: float | None = None  # going into this review
+    difficulty: float | None = None  # 1-10
+    days_since: int | None = None  # days since the previous counted review
+    counted: bool = False  # the line's memory was updated
     alerts: list[AlertOut]  # moves you keep playing instead that just reached the threshold
 
 
@@ -90,6 +94,38 @@ def record_review(line_id: int, body: ReviewIn, s: Db):
     return repo.record_review(
         s, line_id, [a.model_dump() for a in body.attempts], body.practice, body.from_ply, body.to_ply, body.transposed
     )
+
+
+class MemoryReviewOut(BaseModel):
+    reviewed_at: datetime
+    kind: str  # due / early / relearn / practice / partial / transposed
+    correct: bool
+    mistakes: int
+    rating: int | None  # FSRS rating (1 Again, 3 Good); None when the review didn't count
+    recall: float | None  # predicted chance of a perfect run going in
+    stability: float | None  # after the review
+    difficulty: float | None
+
+
+class LineMemoryOut(BaseModel):
+    line_id: int
+    stage: int
+    stability: float | None  # days until the predicted chance of a perfect run falls to 90%
+    difficulty: float | None  # 1-10
+    reviewed_on: date | None  # last counted review
+    next_review_on: date
+    days_since: int | None
+    recall_now: float | None  # predicted chance of a perfect run today
+    recall_at_due: float | None  # ... on the due date (the target, unless capped or overdue)
+    retention: float  # target recall
+    max_interval: int
+    fitted: bool  # FSRS parameters fitted to your history (not the defaults)
+    reviews: list[MemoryReviewOut]  # newest first
+
+
+@router.get("/lines/{line_id}/memory", response_model=LineMemoryOut)
+def line_memory(line_id: int, s: Db):
+    return repo.line_memory(s, line_id)
 
 
 class TranspositionOut(BaseModel):

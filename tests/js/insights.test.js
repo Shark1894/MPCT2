@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { formatMoves, weakness, viewLines, weakestLines, activityLevel, activityWeeks, streakBreakdown, branchRows, repertoireTotals } from '../../web/js/insights.js';
+import { formatMoves, weakness, viewLines, weakestLines, activityLevel, activityWeeks, streakBreakdown, branchRows, repertoireTotals, SORTS } from '../../web/js/insights.js';
 
 const iso = (offset) => {
   const d = new Date();
@@ -120,4 +120,10 @@ test('repertoireTotals: sums openings, accuracy weighted by reviews', () => {
     { lines: 0, due: 0, reviews: 0, accuracy: null, mastery: { new: 0, learning: 0, known: 0, mastered: 0 } },
   ]);
   assert.deepEqual(t, { lines: 14, due: 2, reviews: 40, accuracy: 32 / 40, mastery: { new: 5, learning: 2, known: 3, mastered: 4 } });
+});
+
+test('sort by lowest recall now (never reviewed last)', () => {
+  const L = (id, recall, next_review_on = '2026-12-03') => ({ id, recall, next_review_on, moves: [], streak: 0, reviews: recall == null ? 0 : 1, recent: [] });
+  const sorted = [L(1, 0.95), L(2, null), L(3, 0.7), L(4, 0.88)].sort(SORTS.recall).map((l) => l.id);
+  assert.deepEqual(sorted, [3, 4, 1, 2]);
 });

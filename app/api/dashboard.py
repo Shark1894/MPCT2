@@ -74,6 +74,8 @@ class DashboardLine(BaseModel):
     moves: list[str]  # SAN
     next_review_on: date
     streak: int
+    stability: float | None = None  # FSRS: days until predicted recall falls to 90%
+    recall: float | None = None  # FSRS: predicted chance of a perfect run today
     recent: list[bool]  # last 5 review results, oldest first
     reviews: int
     correct: int

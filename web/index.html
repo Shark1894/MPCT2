@@ -150,6 +150,7 @@
           </p>
           <div id="train-end" class="train-end" hidden>
             <p id="train-result" class="train-result" aria-live="polite"></p>
+            <p id="train-memory" class="train-memory" hidden><span id="train-memory-text"></span><button id="train-memory-details" type="button" class="small link-button">Details</button></p>
             <p class="train-where"><button id="train-where" type="button" class="small link-button" hidden>Show where</button><span id="train-where-text" hidden></span></p>
             <div class="train-end-actions">
               <button id="train-next" type="button" class="primary">Next line</button>
@@ -510,6 +511,7 @@
               <option value="due">Next review</option>
               <option value="weak">Weakest first</option>
               <option value="streak">Lowest stage</option>
+              <option value="recall">Lowest recall now</option>
               <option value="moves">Move order</option>
             </select>
           </label>

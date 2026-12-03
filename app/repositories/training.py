@@ -175,6 +175,7 @@ def record_review(
     else:
         kind = "relearn" if relearning else "early" if early else "due"
     rating = recall = memory = None
+    stability_before, gap = line.srs_stability, (date.today() - line.srs_reviewed_on).days if line.srs_reviewed_on else None
     if practice or ((early or partial) and correct):
         streak = previous  # no change to the memory or schedule
     else:
@@ -221,7 +222,57 @@ def record_review(
         "next_review_on": line.next_review_on,
         "recall": recall,
         "stability": line.srs_stability,
+        "stability_before": stability_before,
+        "difficulty": line.srs_difficulty,
+        "days_since": gap,  # days since the previous counted review (None if there wasn't one)
+        "counted": memory is not None,  # the line's memory was updated by this review
         "alerts": alerts,
+    }
+
+
+def line_memory(s: Session, line_id: int, history_limit: int = 50) -> dict:
+    """A line's FSRS memory and why it's scheduled when it is: stability, difficulty, predicted
+    recall now and at the due date, and its reviews newest first (with the memory after each)."""
+    from app.repositories import srs_settings
+
+    line = s.get(Line, line_id)
+    if line is None:
+        raise NotFound(f"Line {line_id} not found")
+    settings = srs_settings.get(s)
+    scheduler = srs.Scheduler(settings)
+    today = date.today()
+    memory = srs.Memory(line.srs_stability, line.srs_difficulty) if line.srs_stability else None
+    days = (today - line.srs_reviewed_on).days if line.srs_reviewed_on else None
+    due_days = (line.next_review_on - line.srs_reviewed_on).days if line.srs_reviewed_on else None
+    reviews = s.scalars(
+        select(LineReview).where(LineReview.line_id == line_id).order_by(LineReview.reviewed_at.desc(), LineReview.id.desc()).limit(history_limit)
+    ).all()
+    return {
+        "line_id": line.id,
+        "stage": stage_of(line.srs_stability),
+        "stability": line.srs_stability,
+        "difficulty": line.srs_difficulty,
+        "reviewed_on": line.srs_reviewed_on,
+        "next_review_on": line.next_review_on,
+        "days_since": days,
+        "recall_now": scheduler.retrievability(memory, days) if memory else None,
+        "recall_at_due": scheduler.retrievability(memory, due_days) if memory and due_days is not None else None,
+        "retention": settings.retention,
+        "max_interval": settings.max_interval,
+        "fitted": tuple(settings.parameters) != srs.DEFAULT_PARAMETERS,
+        "reviews": [
+            {
+                "reviewed_at": r.reviewed_at,
+                "kind": r.kind,
+                "correct": r.correct,
+                "mistakes": r.mistakes,
+                "rating": r.rating,
+                "recall": r.recall,
+                "stability": r.stability,
+                "difficulty": r.difficulty,
+            }
+            for r in reviews
+        ],
     }
 
 

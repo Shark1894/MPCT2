@@ -42,6 +42,8 @@ export const SORTS = {
   due: byDue,
   weak: (a, b) => weakness(b) - weakness(a) || a.streak - b.streak || accuracy(a) - accuracy(b) || byDue(a, b),
   streak: (a, b) => a.streak - b.streak || a.reviews - b.reviews || byDue(a, b),
+  // Lowest predicted recall today first (FSRS); lines never reviewed go last.
+  recall: (a, b) => (a.recall ?? 2) - (b.recall ?? 2) || byDue(a, b),
   moves: (a, b) => {
     const n = Math.min(a.moves.length, b.moves.length);
     for (let i = 0; i < n; i++) if (a.moves[i] !== b.moves[i]) return a.moves[i] < b.moves[i] ? -1 : 1;

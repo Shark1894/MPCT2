@@ -3,6 +3,8 @@
 
 import { api } from './api.js';
 import { GapsCard } from './gaps.js';
+import { fmtDays, pct } from './memory-core.js';
+import { showLineMemory } from './memory.js';
 import { OffBookCards } from './offbook.js';
 import { confirmDialog, describeDue, daysFromToday, fillOpeningSelect, fillTagSelect, formDialog, plural, store, toast } from './ui.js';
 import {
@@ -337,10 +339,25 @@ export class DashboardView {
     due.textContent = describeDue(line.next_review_on);
     if (daysFromToday(line.next_review_on) <= 0) due.classList.add('is-due');
 
-    const streak = document.createElement('div');
-    streak.className = 'dash-streak';
-    streak.textContent = `Stage ${line.streak}`;
-    streak.title = `${line.correct} of ${plural(line.reviews, 'review')} without mistakes`;
+    // Stage, and recall now underneath; opens the line's memory (FSRS numbers and history).
+    const streak = document.createElement('button');
+    streak.type = 'button';
+    streak.className = 'dash-streak link-button';
+    const stage = document.createElement('span');
+    stage.className = 'dash-stage';
+    stage.textContent = `Stage ${line.streak}`;
+    streak.appendChild(stage);
+    if (line.recall != null) {
+      const recall = document.createElement('span');
+      recall.className = 'dash-recall';
+      recall.textContent = `${pct(line.recall)} recall`;
+      streak.appendChild(recall);
+    }
+    streak.title =
+      `${line.correct} of ${plural(line.reviews, 'review')} without mistakes` +
+      (line.stability != null ? `. Memory lasts ${fmtDays(line.stability)}; predicted recall today ${pct(line.recall)}.` : '') +
+      ' Click for details.';
+    streak.addEventListener('click', () => showLineMemory(line.id, formatLine(line.moves)));
 
     const recent = document.createElement('div');
     recent.className = 'dash-recent';
