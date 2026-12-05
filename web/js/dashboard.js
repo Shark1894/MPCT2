@@ -273,6 +273,13 @@ export class DashboardView {
     e.mastery.innerHTML = '';
     e.mastery.appendChild(masteryBar(stats.mastery));
     const tagNames = new Map(this.repertoire.tags.map((t) => [t.id, t.name]));
+    const rule = document.getElementById('sb-rule');
+    if (rule) {
+      rule.textContent =
+        this.data?.stats?.scheduler === 'fsrs'
+          ? 'stage from how long FSRS expects you to remember the line'
+          : 'up one for each right review when due, down one for a mistake';
+    }
     renderStreaks(e.streaks, lines, (rows, label) => this.onTrain(this._opening(), 'all', rows.map((l) => l.id), null, label), {
       open: this.openStreaks,
       tagNames,

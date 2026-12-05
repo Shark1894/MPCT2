@@ -73,6 +73,7 @@ def dashboard(s: Session, opening_id: int, tag_id: int | None = None, rest: bool
             "reviews": total_reviews,
             "accuracy": round(total_correct / total_reviews, 3) if total_reviews else None,
             "mastery": mastery(ids, streaks, reviewed),
+            "scheduler": scheduler.settings.scheduler,
         },
         "forecast": forecast([line.next_review_on for line in lines], today),
         "branches": branch_breakdown(

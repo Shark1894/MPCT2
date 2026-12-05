@@ -278,7 +278,7 @@ API: `GET/POST /api/openings/{id}/tags` (`{"name", "fen"}`), `PATCH/DELETE /api/
   and colour, opponent to move) isn't a mistake: training quietly carries on in that line. Finish it and the end card
   says you transposed, with **Show where** (the move and the line) hidden until tapped. The line you started isn't
   counted (`kind = 'transposed'`) and has to be tried again (**Try this line again**). Mistakes in the line you
-  transposed into count against that line only (a partial review: down two stages, due today; a clean one changes
+  transposed into count against that line only (a partial review: down a stage, due today; a clean one changes
   nothing). Transposing out of the same line again on the retry is a miss, and the move is shown.
 - **Moves you keep playing instead**: the same move instead of your repertoire's in a position, 3 or more times, each
   within 5% of the best, is listed on Dashboard › Deviations with **Make this my move** (adds it as a line and shows
@@ -346,7 +346,7 @@ button shows how many: "Deviation drill (2 due)"), then the games.
   The engine checks each one, and **autopilot traps** — where your usual reply to the book move would give away 5%
   or more — are 3 times as likely to be picked.
 - You just play. Your own moves before the deviation must be your line's: a wrong one is shown (with "good move,
-  but not your line" when the engine says so) and counts against the line as a partial review (down two stages);
+  but not your line" when the engine says so) and counts against the line as a partial review (down a stage);
   clean runs change nothing. Another of your repertoire moves ends the game there.
 - The game stops after your reply to the deviation. It's judged by the engine (within 5% of the best is good; a miss
   is confirmed with a deeper search): **spotted** (a good reply), **same move works** (your usual reply, still good),

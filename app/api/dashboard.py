@@ -40,6 +40,7 @@ class DashboardStats(BaseModel):
     reviews: int
     accuracy: float | None  # 0..1, share of reviews without mistakes
     mastery: Mastery
+    scheduler: str = "ladder"  # what sets lines' next reviews: 'ladder' or 'fsrs'
 
 
 class ForecastDay(BaseModel):
