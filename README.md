@@ -245,9 +245,9 @@ API: `GET/POST /api/openings/{id}/tags` (`{"name", "fen"}`), `PATCH/DELETE /api/
   after. Migration f6b8d0e2a4c7 worked these out from the history with FSRS's defaults, which also reset every
   reviewed line's next review date. Puzzles from your games and missed deviations still use the old stage ladder
   (`app/core/scheduling.py`).
-- **Line memory**: the end-of-line card adds a line on the memory (e.g. "Memory now lasts 0.8 days (was 0.4 days).
-  Predicted recall going in: 99%, the same day as the last review.") with a reason when it barely moved (same-day
-  review, a mistake, or not close to forgetting). **Details** there, or the stage cell on Dashboard › Lines (which
+- **Line memory**: the end-of-line card adds the predicted recall on the next review date (e.g. "Predicted recall
+  at the next review: 78%."), with a reason when the memory barely moved (same-day review or not close to
+  forgetting); after a mistake it says the line is due again today. **Details** there, or the stage cell on Dashboard › Lines (which
   also shows predicted recall today), opens a dialog: stage, recall now, stability, difficulty, last counted review,
   next review, why it's due then (target, under a day → tomorrow, capped at the longest wait, default parameters) and
   the review history with each review's predicted recall going in and stability after (`GET /api/lines/{id}/memory`).

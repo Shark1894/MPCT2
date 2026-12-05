@@ -175,11 +175,11 @@ def record_review(
     else:
         kind = "relearn" if relearning else "early" if early else "due"
     rating = recall = memory = None
+    scheduler = srs.Scheduler(srs_settings.get(s))
     stability_before, gap = line.srs_stability, (date.today() - line.srs_reviewed_on).days if line.srs_reviewed_on else None
     if practice or ((early or partial) and correct):
         streak = previous  # no change to the memory or schedule
     else:
-        scheduler = srs.Scheduler(srs_settings.get(s))
         today = date.today()
         before = srs.Memory(line.srs_stability, line.srs_difficulty) if line.srs_stability else None
         days = (today - line.srs_reviewed_on).days if line.srs_reviewed_on else 0
@@ -210,6 +210,9 @@ def record_review(
         for move, uci, ok, loss in checked
     )
     s.flush()
+    after = srs.Memory(line.srs_stability, line.srs_difficulty) if line.srs_stability else None
+    due_days = (line.next_review_on - line.srs_reviewed_on).days if after and line.srs_reviewed_on else None
+    recall_at_due = scheduler.retrievability(after, due_days) if due_days is not None else None
     alerts = [] if practice else _new_alternatives(s, line, [(m, u) for m, u, ok, loss in checked if not ok and loss is not None and loss < GOOD_LOSS])
     return {
         "line_id": line_id,
@@ -226,6 +229,7 @@ def record_review(
         "difficulty": line.srs_difficulty,
         "days_since": gap,  # days since the previous counted review (None if there wasn't one)
         "counted": memory is not None,  # the line's memory was updated by this review
+        "recall_at_due": recall_at_due,  # predicted recall on next_review_on
         "alerts": alerts,
     }
 

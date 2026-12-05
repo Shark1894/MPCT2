@@ -96,7 +96,7 @@ const text = (page, sel) => page.textContent(sel);
   const r1 = await text(page, '#train-result');
   check(r1.includes('no mistakes') && r1.includes('Stage 1') && r1.includes('in 2 days'), 'line 1 result (FSRS: 2 days): ' + r1);
   const m1 = await text(page, '#train-memory-text');
-  check((await page.isVisible('#train-memory')) && /^Memory now lasts 2\.\d days \(first review\)\.$/.test(m1), 'line 1 memory line: ' + m1);
+  check((await page.isVisible('#train-memory')) && /^Predicted recall at the next review: (8[5-9]|9\d)%\.$/.test(m1), 'line 1 memory line: ' + m1);
   if (SHOTS) await page.screenshot({ path: `${SHOTS}/p4-line-done.png` });
   await page.click('#train-memory-details');
   await page.waitForSelector('dialog.modal[open] .memory-facts');
@@ -128,7 +128,7 @@ const text = (page, sel) => page.textContent(sel);
   await waitLineEnd(page);
   const r2 = await text(page, '#train-result');
   check(r2.includes('3 mistakes') && r2.includes('due again today'), 'line 2 result: ' + r2);
-  check(/first review\)\. A mistake cuts the memory back/.test(await text(page, '#train-memory-text')), 'line 2 memory line explains the mistake');
+  check(/^A mistake cuts the memory back/.test(await text(page, '#train-memory-text')), 'line 2 memory line explains the mistake');
   check((await text(page, '#train-next')) === 'Finish', 'last line offers Finish');
 
   // ---- retry after a failure is a real review ----------------------------------

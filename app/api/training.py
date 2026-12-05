@@ -72,6 +72,7 @@ class ReviewOut(BaseModel):
     difficulty: float | None = None  # 1-10
     days_since: int | None = None  # days since the previous counted review
     counted: bool = False  # the line's memory was updated
+    recall_at_due: float | None = None  # predicted recall on next_review_on
     alerts: list[AlertOut]  # moves you keep playing instead that just reached the threshold
 
 

@@ -14,23 +14,15 @@ export function pct(r) {
   return r == null ? '—' : `${Math.round(r * 100)}%`;
 }
 
-function ago(days) {
-  if (days === 0) return 'the same day as the last review';
-  if (days === 1) return '1 day after the last review';
-  return `${days} days after the last review`;
-}
-
 /**
- * One line for the end-of-line card from a saved review (POST /api/lines/{id}/reviews), or ''
- * for a line that has no memory yet.
+ * One line for the end-of-line card from a saved review (POST /api/lines/{id}/reviews): the
+ * predicted recall on the next review date, or '' for a line that has no memory yet.
  */
 export function memorySummary(r) {
   if (!r || r.stability == null) return '';
-  if (!r.counted) return `Memory unchanged: lasts ${fmtDays(r.stability)}.`;
-  if (r.stability_before == null) return `Memory now lasts ${fmtDays(r.stability)} (first review).${r.correct ? '' : reason(r)}`;
-  const change = `Memory now lasts ${fmtDays(r.stability)} (was ${fmtDays(r.stability_before)}).`;
-  const before = r.recall != null && r.days_since != null ? ` Predicted recall going in: ${pct(r.recall)}, ${ago(r.days_since)}.` : '';
-  return change + before + reason(r);
+  if (r.counted && !r.correct) return reason(r).trim();
+  const atDue = r.recall_at_due != null ? `Predicted recall at the next review: ${pct(r.recall_at_due)}.` : '';
+  return (atDue + (r.counted ? reason(r) : '')).trim();
 }
 
 /** Why the memory moved as little (or as much) as it did. */

@@ -17,16 +17,15 @@ test('days and percentages', () => {
 test('end-of-line memory summary', () => {
   assert.equal(memorySummary(null), '');
   assert.equal(memorySummary({ stability: null }), '');
-  assert.equal(memorySummary({ counted: true, correct: true, stability: 2.3, stability_before: null }), 'Memory now lasts 2.3 days (first review).');
-  assert.match(memorySummary({ counted: true, correct: false, stability: 0.2, stability_before: null }), /^Memory now lasts 0\.2 days \(first review\)\. A mistake cuts/);
-  assert.equal(memorySummary({ counted: false, correct: true, stability: 4 }), 'Memory unchanged: lasts 4 days.');
-  const sameDay = memorySummary({ counted: true, correct: true, stability: 0.8, stability_before: 0.4, recall: 0.99, days_since: 0 });
-  assert.match(sameDay, /^Memory now lasts 0\.8 days \(was 0\.4 days\)\. Predicted recall going in: 99%, the same day as the last review\./);
-  assert.match(sameDay, /same-day review only adds a little/);
-  assert.match(memorySummary({ counted: true, correct: false, stability: 0.5, stability_before: 3, recall: 0.9, days_since: 3 }), /mistake cuts the memory back/);
-  assert.match(memorySummary({ counted: true, correct: true, stability: 3, stability_before: 2.3, recall: 0.98, days_since: 1 }), /weren’t close to forgetting/);
-  const normal = memorySummary({ counted: true, correct: true, stability: 9, stability_before: 2.3, recall: 0.9, days_since: 2 });
-  assert.equal(normal, 'Memory now lasts 9 days (was 2.3 days). Predicted recall going in: 90%, 2 days after the last review.');
+  assert.equal(memorySummary({ counted: true, correct: true, stability: 2.3, stability_before: null, recall_at_due: 0.9 }), 'Predicted recall at the next review: 90%.');
+  assert.equal(memorySummary({ counted: true, correct: false, stability: 0.2, stability_before: null, recall_at_due: 1 }), 'A mistake cuts the memory back, so you’ll see it again today.');
+  assert.equal(memorySummary({ counted: false, correct: true, stability: 4, recall_at_due: 0.78 }), 'Predicted recall at the next review: 78%.');
+  const sameDay = memorySummary({ counted: true, correct: true, stability: 0.8, stability_before: 0.4, recall: 0.99, days_since: 0, recall_at_due: 0.88 });
+  assert.match(sameDay, /^Predicted recall at the next review: 88%\. A same-day review only adds a little/);
+  assert.match(memorySummary({ counted: true, correct: true, stability: 3, stability_before: 2.3, recall: 0.98, days_since: 1, recall_at_due: 0.8 }), /weren’t close to forgetting/);
+  const normal = memorySummary({ counted: true, correct: true, stability: 1.3, stability_before: 0.7, recall: 0.81, days_since: 2, recall_at_due: 0.78 });
+  assert.equal(normal, 'Predicted recall at the next review: 78%.');
+  assert.doesNotMatch(normal, /lasts/);
 });
 
 test('history rows', () => {

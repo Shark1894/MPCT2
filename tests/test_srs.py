@@ -116,6 +116,7 @@ def test_review_reports_memory_before_and_after(client, db):
     first = good(client, line)
     assert first["counted"] and first["stability_before"] is None and first["days_since"] is None
     assert 2 < first["stability"] < 2.5 and 1 <= first["difficulty"] <= 10
+    assert 0.85 < first["recall_at_due"] <= 0.95  # due when recall reaches the target
     miss = bad(client, line)  # early, but a mistake counts
     assert miss["counted"] and miss["stability_before"] == first["stability"] and miss["days_since"] == 0
     retry = good(client, line)  # same-day relearn: stability barely recovers, so due tomorrow
@@ -123,6 +124,7 @@ def test_review_reports_memory_before_and_after(client, db):
     assert retry["stability"] < first["stability"] and retry["streak"] == 0
     again = good(client, line)  # early clean run: memory untouched
     assert not again["counted"] and again["stability"] == retry["stability"]
+    assert again["recall_at_due"] == retry["recall_at_due"]
 
 
 def test_line_memory(client, db):

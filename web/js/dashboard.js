@@ -3,7 +3,7 @@
 
 import { api } from './api.js';
 import { GapsCard } from './gaps.js';
-import { fmtDays, pct } from './memory-core.js';
+import { pct } from './memory-core.js';
 import { showLineMemory } from './memory.js';
 import { OffBookCards } from './offbook.js';
 import { confirmDialog, describeDue, daysFromToday, fillOpeningSelect, fillTagSelect, formDialog, plural, store, toast } from './ui.js';
@@ -355,7 +355,7 @@ export class DashboardView {
     }
     streak.title =
       `${line.correct} of ${plural(line.reviews, 'review')} without mistakes` +
-      (line.stability != null ? `. Memory lasts ${fmtDays(line.stability)}; predicted recall today ${pct(line.recall)}.` : '') +
+      (line.stability != null ? `. Predicted recall today ${pct(line.recall)}.` : '') +
       ' Click for details.';
     streak.addEventListener('click', () => showLineMemory(line.id, formatLine(line.moves)));
 
