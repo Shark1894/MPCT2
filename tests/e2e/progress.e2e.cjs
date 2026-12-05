@@ -142,7 +142,7 @@ async function seed(page) {
     await waitUserTurn(page);
     await move(page, uci);
   }
-  await page.waitForSelector('#train-end:not([hidden])', { timeout: 5000 });
+  await page.waitForSelector('#train-end:not([hidden])[data-saved]', { timeout: 5000 });
   await page.waitForFunction(() => /Early review|Stage|Not saved/.test(document.querySelector('.train-result')?.textContent ?? ''), null, { timeout: 5000 });
   const result = await page.textContent('.train-result');
   check(new RegExp(`Early review \\(not due yet\\): stays at stage ${key}, next review in \\d+ days`).test(result), 'end card says the early review left the schedule alone: ' + result);

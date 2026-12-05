@@ -25,7 +25,7 @@ async function move(page, uci) {
   await page.waitForTimeout(150);
 }
 const waitUserTurn = (page) => page.waitForFunction(() => mpct.trainer.canMove(), null, { timeout: 8000 });
-const waitLineEnd = (page) => page.waitForSelector('#train-end:not([hidden])', { timeout: 10000 });
+const waitLineEnd = (page) => page.waitForSelector('#train-end:not([hidden])[data-saved]', { timeout: 10000 });
 const sans = (page) => page.evaluate(() => mpct.game.moves.slice(0, mpct.game.ply).map((m) => m.san).join(' '));
 const text = (page, sel) => page.textContent(sel);
 const api = (page, url) => page.evaluate((u) => fetch(u).then((r) => r.json()), url);

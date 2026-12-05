@@ -305,12 +305,6 @@ export class TrainingController {
     this.checks.push(job);
   }
 
-  /** Wait (briefly) for engine verdicts still running, so their losses go with the review. */
-  async _settleChecks() {
-    if (!this.checks.length) return;
-    await Promise.race([Promise.all(this.checks), new Promise((r) => setTimeout(r, 4000))]);
-  }
-
   /** A move said or typed in hands-free mode (already confirmed if it was a wrong one). */
   voiceMove(uci) {
     this.onUserMove(uci.slice(0, 2), uci.slice(2, 4), uci[4]);
@@ -332,12 +326,12 @@ export class TrainingController {
     const reviews = s.reviews();
     const tr = s.transposition;
     const mistakes = s.mistakes;
+    const checks = this.checks;
     s.recordResult();
     this.render();
     this._message('');
     const lineSans = s.baseLine?.moves?.map((m) => m.san) ?? [];
-    let memoryText = '';
-    let resultText = tr
+    const headline = tr
       ? mistakes === 0
         ? '✓ You transposed into another of your lines and finished it correctly.'
         : `✗ You transposed into another of your lines and made ${plural(mistakes, 'mistake')} there.`
@@ -345,8 +339,49 @@ export class TrainingController {
         ? '✓ Line complete, no mistakes.'
         : `✗ Line complete with ${plural(mistakes, 'mistake')}.`;
     if (mistakes === 0) setTimeout(() => document.dispatchEvent(new CustomEvent('mpct:sound', { detail: 'success' })), 250);
-    await this._settleChecks();
-    if (this.session !== s) return;
+
+    // Show the result now; the stage and next review follow once the review is saved (which
+    // waits briefly for engine verdicts on wrong moves, so their losses go with it).
+    const seq = (this.finishSeq = (this.finishSeq ?? 0) + 1);
+    this.el.result.textContent = headline;
+    this.el.result.className = `train-result ${mistakes === 0 ? 'good' : 'bad'}`;
+    this.el.memoryText.textContent = '';
+    this.el.memory.hidden = true;
+    if (tr) {
+      const moveNo = Math.ceil(tr.ply / 2);
+      const intoSans = tr.into.moves.map((m) => m.san);
+      this.el.whereText.textContent =
+        `Your ${moveNo}${tr.ply % 2 ? '.' : '...'}${tr.san} (this line plays ${tr.bookSan}) reached ${tr.intoOpening.name}: ${movetext(intoSans)}.`;
+    }
+    this.el.where.hidden = !tr;
+    this.el.whereText.hidden = true;
+    const last = s.index + 1 >= s.total;
+    this.el.next.textContent = s.mustRetry ? 'Try this line again' : last ? 'Finish' : 'Next line';
+    this.el.retry.hidden = s.mustRetry;
+    this.el.continue.hidden = s.mustRetry;
+    delete this.el.end.dataset.saved;
+    this.el.end.hidden = false;
+    this.el.next.focus();
+
+    // Saves run one after another, so a quick retry is recorded after the miss it follows.
+    this.saving = (this.saving ?? Promise.resolve()).then(() => this._saveReviews(s, reviews, checks, tr, mistakes, lineSans));
+    const { resultText, memoryText, lineId } = await this.saving;
+    if (this.session !== s || this.finishSeq !== seq) return; // stopped, or moved on to another line
+    if (lineId != null) this.memoryLine = { id: lineId, label: movetext(lineSans) };
+    this.el.result.textContent = headline + resultText;
+    // Kept out of resultText, which hands-free mode reads aloud.
+    this.el.memoryText.textContent = memoryText;
+    this.el.memory.hidden = !memoryText;
+    this.el.end.dataset.saved = '1'; // the stage and next review are in (tests wait for this)
+    this.voice?.lineFinished(headline + resultText, last && !s.mustRetry);
+  }
+
+  /** Record a finished line's reviews; the text that follows the headline, and the memory line. */
+  async _saveReviews(s, reviews, checks, tr, mistakes, lineSans) {
+    let resultText = '';
+    let memoryText = '';
+    let lineId = null;
+    if (checks.length) await Promise.race([Promise.all(checks), new Promise((r) => setTimeout(r, 4000))]);
     try {
       const saved = [];
       for (const rv of reviews) saved.push(await api.recordReview(rv.lineId, rv.practice, rv.attempts, rv));
@@ -360,38 +395,17 @@ export class TrainingController {
           : last.early && last.correct
             ? ` Early review (not due yet): stays at stage ${last.streak}, ${describeReviewDate(last.next_review_on)}.`
             : ` Stage ${last.streak}, ${describeReviewDate(last.next_review_on)}.`;
+        memoryText = memorySummary(last);
       }
-      if (!tr) memoryText = memorySummary(last);
-      this.memoryLine = { id: last.line_id, label: movetext(lineSans) };
-      const alerts = saved.flatMap((x) => x.alerts ?? []);
-      for (const a of alerts) {
+      lineId = last.line_id;
+      for (const a of saved.flatMap((x) => x.alerts ?? [])) {
         this.alerts.push(a);
         resultText += ` You’ve now played ${a.san} instead of ${a.book_san} ${a.count} times: it’s on the Dashboard under “Moves you keep playing instead”.`;
       }
     } catch (err) {
       resultText += ` (Not saved: ${err.message})`;
     }
-    if (this.session !== s) return; // stopped while saving
-    this.el.result.textContent = resultText;
-    // Kept out of resultText, which hands-free mode reads aloud.
-    this.el.memoryText.textContent = memoryText;
-    this.el.memory.hidden = !memoryText;
-    this.el.result.className = `train-result ${mistakes === 0 ? 'good' : 'bad'}`;
-    if (tr) {
-      const moveNo = Math.ceil(tr.ply / 2);
-      const intoSans = tr.into.moves.map((m) => m.san);
-      this.el.whereText.textContent =
-        `Your ${moveNo}${tr.ply % 2 ? '.' : '...'}${tr.san} (this line plays ${tr.bookSan}) reached ${tr.intoOpening.name}: ${movetext(intoSans)}.`;
-    }
-    this.el.where.hidden = !tr;
-    this.el.whereText.hidden = true;
-    const last = s.index + 1 >= s.total;
-    this.el.next.textContent = s.mustRetry ? 'Try this line again' : last ? 'Finish' : 'Next line';
-    this.el.retry.hidden = s.mustRetry;
-    this.el.continue.hidden = s.mustRetry;
-    this.el.end.hidden = false;
-    this.el.next.focus();
-    this.voice?.lineFinished(resultText, last && !s.mustRetry);
+    return { resultText, memoryText, lineId };
   }
 
   retryLine() {
