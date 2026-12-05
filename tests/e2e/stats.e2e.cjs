@@ -133,11 +133,24 @@ const rows = (p) => p.evaluate(() => fetch('/api/time?tz=UTC').then((r) => r.jso
   await page.waitForFunction(() => document.querySelector('.tr-chip-btn[data-recall="90"]')?.getAttribute('aria-pressed') === 'true');
   check((await rc(3, '.st-rc-pct')) === '–', '90 days leaves the old review out');
   check((await page.locator('#st-recall .st-tbl tr').count()) === 8, 'recall as a table: a row per stage');
-  // scheduling settings
+  // scheduling settings: fixed waits by default (FSRS's target and wait hidden)
+  check((await page.$eval('#st-srs-scheduler', (s) => s.value)) === 'ladder' && !(await page.$('#st-srs-retention')), 'fixed waits by default');
+  check((await page.textContent('#st-recall .st-note')).includes('a mistake drops a line one stage'), 'note explains the fixed waits');
+  check((await page.textContent('.st-srs-status')).includes('fitting it doesn’t change any review dates'), 'fitting explained on fixed waits');
+  await page.selectOption('#st-srs-scheduler', 'fsrs');
+  await page.waitForSelector('dialog[open]');
+  await page.click('dialog button:text("Cancel")');
+  await page.waitForTimeout(300);
+  check((await page.$eval('#st-srs-scheduler', (s) => s.value)) === 'ladder' && (await page.evaluate(() => fetch('/api/srs').then((r) => r.json()))).scheduler === 'ladder', 'cancelling keeps fixed waits');
+  await page.selectOption('#st-srs-scheduler', 'fsrs');
+  await page.waitForSelector('dialog[open]');
+  await page.click('dialog button:text("Switch")');
+  await page.waitForSelector('#st-srs-retention');
+  check((await page.evaluate(() => fetch('/api/srs').then((r) => r.json()))).scheduler === 'fsrs', 'switched to FSRS');
   check((await page.$eval('#st-srs-retention', (s) => s.value)) === '0.9' && (await page.$eval('#st-srs-wait', (s) => s.value)) === '60', 'target 90%, longest wait 2 months');
   check((await page.textContent('.st-srs-status')).includes('default settings'), 'using FSRS defaults');
   await page.selectOption('#st-srs-wait', '90');
-  await page.waitForFunction(() => document.querySelector('#st-srs-wait')?.value === '90' && /worked out again/.test(document.body.textContent));
+  await page.waitForFunction(() => document.querySelector('#st-srs-wait')?.value === '90' && /Longest wait changed/.test(document.body.textContent));
   const srs = await page.evaluate(() => fetch('/api/srs').then((r) => r.json()));
   check(srs.max_interval === 90, 'longest wait saved');
   await page.click('#st-srs-fit');

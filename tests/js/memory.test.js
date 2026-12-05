@@ -41,7 +41,7 @@ test('history rows', () => {
 });
 
 test('schedule explanation', () => {
-  const base = { retention: 0.9, max_interval: 60, fitted: true, days_since: 0, recall_now: 1 };
+  const base = { scheduler: 'fsrs', retention: 0.9, max_interval: 60, fitted: true, days_since: 0, recall_now: 1 };
   assert.match(explainSchedule({ ...base, stability: null }), /Not reviewed yet/);
   const short = explainSchedule({ ...base, stability: 0.8, reviewed_on: '2026-12-03', next_review_on: '2026-12-04', recall_at_due: 0.88 });
   assert.match(short, /target of 90%\. Its memory lasts under a day, so that’s tomorrow/);
@@ -53,4 +53,12 @@ test('schedule explanation', () => {
   assert.match(missed, /^The last review had a mistake, so it’s due again today\./);
   const later = explainSchedule({ ...base, stability: 9, reviewed_on: '2026-11-25', next_review_on: '2026-12-04', days_since: 8, recall_now: 0.91 });
   assert.match(later, /Today, 8 days since the last review, it’s 91%\./);
+});
+
+test('schedule explanation on fixed waits', () => {
+  const base = { scheduler: 'ladder', stage: 3, stability: 4, days_since: 0, recall_now: 1, recall_at_due: 0.82 };
+  assert.match(explainSchedule({ ...base, reviewed_on: '2026-12-05', next_review_on: '2026-12-12' }), /^Fixed waits: at stage 3 it’s due 7 days after a clean review\. FSRS predicts 82% recall by then\.$/);
+  assert.match(explainSchedule({ ...base, reviewed_on: '2026-12-05', next_review_on: '2026-12-05' }), /^The last review had a mistake, so it’s due again today\.$/);
+  assert.match(explainSchedule({ ...base, reviewed_on: '2026-12-01', next_review_on: '2026-12-12' }), /before fixed waits were switched on.*stage 3: 7 days/);
+  assert.match(explainSchedule({ ...base, stability: null }), /Not reviewed yet/);
 });

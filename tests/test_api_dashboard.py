@@ -53,7 +53,7 @@ def test_dashboard_history_stats_and_order(client, setup, db):
     by_id = {line["id"]: line for line in d["lines"]}
     assert by_id[a]["recent"] == [False, True, True, True, True]
     assert (by_id[a]["streak"], by_id[a]["reviews"], by_id[a]["correct"]) == (4, 6, 5)
-    assert by_id[a]["next_review_on"] == (TODAY + timedelta(days=15)).isoformat()  # FSRS: Good, Again, then 4 Good
+    assert by_id[a]["next_review_on"] == (TODAY + timedelta(days=14)).isoformat()  # ladder: 1, 0, relearn 1, then 2, 3, 4
     assert by_id[b]["recent"] == [False]
     assert (by_id[b]["reviews"], by_id[b]["streak"]) == (1, 0)
     assert by_id[b]["last_reviewed_at"] is not None

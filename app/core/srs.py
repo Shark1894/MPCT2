@@ -34,8 +34,13 @@ class Memory:
     difficulty: float
 
 
+LADDER, FSRS = "ladder", "fsrs"  # which one sets opening lines' next review dates
+DEFAULT_SCHEDULER = LADDER
+
+
 @dataclass(frozen=True)
 class Settings:
+    scheduler: str = DEFAULT_SCHEDULER
     retention: float = DEFAULT_RETENTION
     max_interval: int = DEFAULT_MAX_INTERVAL
     parameters: tuple[float, ...] = DEFAULT_PARAMETERS

@@ -94,7 +94,7 @@ const text = (page, sel) => page.textContent(sel);
   await move(page, 'c8f5');
   await waitLineEnd(page);
   const r1 = await text(page, '#train-result');
-  check(r1.includes('no mistakes') && r1.includes('Stage 1') && r1.includes('in 2 days'), 'line 1 result (FSRS: 2 days): ' + r1);
+  check(r1.includes('no mistakes') && r1.includes('Stage 1') && r1.includes('tomorrow'), 'line 1 result (stage 1: tomorrow): ' + r1);
   const m1 = await text(page, '#train-memory-text');
   check((await page.isVisible('#train-memory')) && /^Predicted recall at the next review: (8[5-9]|9\d)%\.$/.test(m1), 'line 1 memory line: ' + m1);
   if (SHOTS) await page.screenshot({ path: `${SHOTS}/p4-line-done.png` });
@@ -142,7 +142,7 @@ const text = (page, sel) => page.textContent(sel);
   await move(page, 'd5e4');
   await waitLineEnd(page);
   const r3 = await text(page, '#train-result');
-  check(r3.includes('no mistakes') && r3.includes('Stage 0') && r3.includes('tomorrow'), 'correct retry counts (relearnt: tomorrow): ' + r3);
+  check(r3.includes('no mistakes') && r3.includes('Stage 1') && r3.includes('tomorrow'), 'correct retry counts (relearnt: stage 1, tomorrow): ' + r3);
 
   // ---- retrying a line you got right is practice ----------------------------------
   await page.click('#train-retry');

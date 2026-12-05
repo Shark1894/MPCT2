@@ -175,7 +175,9 @@ export class StatsView {
         'p',
         'meta st-sub',
         'How your due line reviews went, by the stage the line was at, against FSRS’s prediction (the tick): its chance of you playing the line perfectly when it came up. ' +
-          'It schedules each line for when that chance falls to your target. If you’re often well below it, fit it to your history (below).',
+          (this.srs?.scheduler === 'fsrs'
+            ? 'It schedules each line for when that chance falls to your target. If you’re often well below it, fit it to your history (below).'
+            : 'Lines are on fixed waits; FSRS predicts in the background. Well below the ticks at a stage means that stage’s wait is too long for you.'),
       ),
     );
     const period = store.get('recallPeriod', 'all');
@@ -245,7 +247,11 @@ export class StatsView {
     const extra = [];
     if (r.relearn.reviews) extra.push(`Relearning straight after a mistake: ${pct(r.relearn.correct / r.relearn.reviews)} right (${r.relearn.correct}/${r.relearn.reviews}).`);
     if (r.early.reviews) extra.push(`${r.early.reviews} early ${r.early.reviews === 1 ? 'review' : 'reviews'} (before the line was due) not counted above.`);
-    extra.push('Stages are labels for how long FSRS expects a line to stay remembered (stage 4: 2–4 weeks). Puzzles from your games and missed deviations keep the old ladder and aren’t counted here.');
+    extra.push(
+      this.srs?.scheduler === 'fsrs'
+        ? 'Stages are labels for how long FSRS expects a line to stay remembered (stage 4: 2–4 weeks). Puzzles from your games and missed deviations keep the ladder and aren’t counted here.'
+        : 'Stages are the fixed waits (stage 1: 1 day, 2: 3 days, 3: 7, 4: 14, 5: 30, 6: 60); a mistake drops a line one stage. FSRS tracks every line in the background, so its predictions (the ticks) are still shown. Puzzles from your games and missed deviations aren’t counted here.',
+    );
     card.appendChild(el('p', 'meta st-note', extra.join(' ')));
 
     const det = el('details', 'st-table');
@@ -274,13 +280,14 @@ export class StatsView {
     return card;
   }
 
-  /** Scheduling settings: target, longest wait, fit to my history. */
+  /** Scheduling settings: ladder or FSRS; FSRS's target, longest wait and fit to my history. */
   _srsBox() {
     const box = el('div', 'st-srs');
     box.id = 'st-srs';
     const s = this.srs;
     if (!s) return box;
-    box.appendChild(el('h4', 'st-srs-h', 'Scheduling (FSRS)'));
+    const fsrs = s.scheduler === 'fsrs';
+    box.appendChild(el('h4', 'st-srs-h', 'Scheduling'));
     const row = el('div', 'st-srs-row');
     const field = (label, id, options, value, onChange) => {
       const wrap = el('label', 'st-srs-field');
@@ -295,7 +302,21 @@ export class StatsView {
     };
     const retentions = RETENTIONS.includes(s.retention) ? RETENTIONS : [...RETENTIONS, s.retention].sort();
     const waits = MAX_WAITS.includes(s.max_interval) ? MAX_WAITS : [...MAX_WAITS, s.max_interval].sort((a, b) => a - b);
-    row.append(
+    row.appendChild(
+      field('Next reviews', 'st-srs-scheduler', [['ladder', 'Fixed waits (1, 3, 7, 14, 30, 60 days)'], ['fsrs', 'FSRS (predicted recall)']], s.scheduler, async (v) => {
+        if (v === 'fsrs' && !(await confirmDialog('Switch to FSRS?', 'FSRS works out every line’s next review again from your history, and lines get new stages. Some will move earlier, others later. You can switch back; dates are then kept.', 'Switch'))) {
+          this.el.querySelector('#st-srs-scheduler').value = 'ladder';
+          return;
+        }
+        await this._srsChange(
+          { scheduler: v },
+          v === 'fsrs'
+            ? 'FSRS now sets the next reviews: every line’s next review has been worked out again.'
+            : 'Fixed waits now set the next reviews. Due dates are kept; each line moves on from its stage at its next review.',
+        );
+      }),
+    );
+    if (fsrs) row.append(
       field('Target', 'st-srs-retention', retentions.map((r) => [r, `${Math.round(r * 100)}% of lines right`]), s.retention, (v) =>
         this._srsChange({ retention: Number(v) }, 'Target changed: every line’s next review has been worked out again.'),
       ),
@@ -311,6 +332,7 @@ export class StatsView {
         ? `Fitted to your history on ${new Date(s.fitted_at).toLocaleDateString()} (${s.fitted_reviews} reviews; ${s.reviews} now).`
         : `Using FSRS’s default settings (from millions of flashcard reviews). ${s.reviews} of your reviews count so far.`,
     );
+    if (!fsrs) status.textContent += ' FSRS runs in the background for the predictions above; fitting it doesn’t change any review dates.';
     const actions = el('div', 'st-srs-actions');
     const fit = button(s.fitted ? 'Fit again to my history' : 'Fit to my history', 'small primary', () => this._srsFit());
     fit.id = 'st-srs-fit';
@@ -336,15 +358,18 @@ export class StatsView {
   }
 
   async _srsFit() {
+    const ladder = this.srs?.scheduler !== 'fsrs';
     const ok = await confirmDialog(
       'Fit FSRS to your history?',
-      'It learns how quickly you forget lines from your reviews so far, then works out every line’s next review again. Some lines will move earlier, others later. You can go back to the defaults.',
+      ladder
+        ? 'It learns how quickly you forget lines from your reviews so far, so its predictions match you better. Fixed waits are on, so no review dates change. You can go back to the defaults.'
+        : 'It learns how quickly you forget lines from your reviews so far, then works out every line’s next review again. Some lines will move earlier, others later. You can go back to the defaults.',
       'Fit',
     );
     if (!ok) return;
     try {
       this.srs = await api.refitSrs();
-      toast('Fitted to your history. Next reviews updated.');
+      toast(ladder ? 'Fitted to your history. Predictions updated.' : 'Fitted to your history. Next reviews updated.');
     } catch (err) {
       toast(err.message, 'error');
     }
@@ -354,7 +379,7 @@ export class StatsView {
   async _srsReset() {
     try {
       this.srs = await api.resetSrs();
-      toast('Back to FSRS’s default settings. Next reviews updated.');
+      toast(this.srs.scheduler === 'fsrs' ? 'Back to FSRS’s default settings. Next reviews updated.' : 'Back to FSRS’s default settings. Predictions updated.');
     } catch (err) {
       toast(err.message, 'error');
     }

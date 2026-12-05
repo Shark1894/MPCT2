@@ -106,7 +106,7 @@ async function seed(page) {
   check((await text(page, '#dash-mastery .mastery-text')) === '1 mastered · 1 known · 2 learning', 'progress: ' + (await text(page, '#dash-mastery .mastery-text')));
   check((await page.$$('#dash-mastery .seg')).length === 3, 'three stage segments');
   const streakRows = await page.$$eval('#dash-streaks .sb-row', (rs) => rs.map((r) => `${r.dataset.key}:${r.querySelector('.sb-count').textContent}`).join(' '));
-  check(streakRows === 'new:0 0:2 1:0 2:0 3:1 4:0 5:0 6:1', 'lines by stage (FSRS: Advance 6, Classical 3): ' + streakRows);
+  check(streakRows === 'new:0 0:2 1:0 2:1 3:0 4:0 5:1 6:0', 'lines by stage (Advance 5, Classical 2): ' + streakRows);
   await page.hover('#dash-mastery .seg.m-mastered');
   await settle(page, 200);
   check((await text(page, '.tip')) === 'Mastered: 1 line (25%)' && (await page.isVisible('.tip')), 'hover tooltip on a segment');
@@ -118,8 +118,8 @@ async function seed(page) {
   const ticks = await page.$$eval('.fc-tick', (els) => els.map((e) => e.textContent));
   const want = Array.from({ length: 14 }, (_, i) => { const d = new Date(); d.setDate(d.getDate() + i); return new Intl.DateTimeFormat(undefined, { weekday: 'narrow' }).format(d); });
   check(ticks.join('') === want.join(''), 'every day has its letter: ' + ticks.join(' '));
-  const tip = await page.getAttribute('.fc-col:nth-child(12)', 'data-tip');
-  check(/: 1 line$/.test(tip), 'classical line due in 11 days: ' + tip);
+  const tip = await page.getAttribute('.fc-col:nth-child(4)', 'data-tip');
+  check(/: 1 line$/.test(tip), 'classical line due in 3 days: ' + tip);
   // Every day's baseline must line up.
   const baselines = await page.$$eval('.fc-plot', (els) => els.map((e) => Math.round(e.getBoundingClientRect().bottom)));
   check(new Set(baselines).size === 1, 'forecast baselines level: ' + baselines.join(','));

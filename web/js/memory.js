@@ -3,7 +3,7 @@
 
 import { api } from './api.js';
 import { describeDue, infoDialog, toast } from './ui.js';
-import { difficultyLabel, explainSchedule, fmtDays, historyRows, pct } from './memory-core.js';
+import { LADDER_WAITS, difficultyLabel, explainSchedule, fmtDays, historyRows, pct } from './memory-core.js';
 
 function el(tag, cls, text) {
   const e = document.createElement(tag);
@@ -19,7 +19,13 @@ function facts(m) {
     if (help) dt.title = help;
     dl.append(dt, el('dd', null, value));
   };
-  add('Stage', String(m.stage), 'A label from stability: 0 under a day, 1 a day or more, 2 three days or more…');
+  add(
+    'Stage',
+    m.scheduler === 'fsrs' ? String(m.stage) : `${m.stage} (waits ${fmtDays(LADDER_WAITS[m.stage])})`,
+    m.scheduler === 'fsrs'
+      ? 'A label from stability: 0 under a day, 1 a day or more, 2 three days or more…'
+      : 'Fixed waits: up a stage after a clean review when due, down one after a mistake',
+  );
   add('Recall now', pct(m.recall_now), 'Predicted chance of playing the line perfectly today');
   add('Stability', fmtDays(m.stability), 'Days from the last review until predicted recall falls to 90%');
   add('Difficulty', difficultyLabel(m.difficulty), 'How hard FSRS thinks the line is to make stick: higher means stability grows more slowly');

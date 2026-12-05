@@ -1,5 +1,7 @@
-"""Spaced-repetition settings (app_settings key 'srs'): target recall, maximum wait, and FSRS's
-parameters (defaults until fitted to your history)."""
+"""Spaced-repetition settings (app_settings key 'srs'): which scheduler sets opening lines' next
+reviews ('ladder': fixed waits by stage, the default; 'fsrs'), and FSRS's target recall, maximum
+wait and parameters (defaults until fitted to your history). FSRS tracks every line's memory
+whichever scheduler is on, so its predictions (recall card, line memory) are always there."""
 
 from datetime import date, datetime, timezone
 
@@ -21,6 +23,7 @@ def get(s: Session) -> srs.Settings:
     v = _raw(s)
     params = v.get("parameters")
     return srs.Settings(
+        scheduler=v.get("scheduler") if v.get("scheduler") in (srs.LADDER, srs.FSRS) else srs.DEFAULT_SCHEDULER,
         retention=float(v.get("retention", srs.DEFAULT_RETENTION)),
         max_interval=int(v.get("max_interval", srs.DEFAULT_MAX_INTERVAL)),
         parameters=tuple(params) if isinstance(params, list) and len(params) == len(srs.DEFAULT_PARAMETERS) else srs.DEFAULT_PARAMETERS,
@@ -31,6 +34,7 @@ def info(s: Session) -> dict:
     v = _raw(s)
     st = get(s)
     return {
+        "scheduler": st.scheduler,
         "retention": st.retention,
         "max_interval": st.max_interval,
         "fitted": "parameters" in v,
@@ -49,8 +53,13 @@ def _save(s: Session, v: dict) -> None:
     s.flush()
 
 
-def update(s: Session, retention: float | None = None, max_interval: int | None = None) -> dict:
+def update(s: Session, retention: float | None = None, max_interval: int | None = None, scheduler: str | None = None) -> dict:
+    """Change settings. The caller rebuilds: switching to FSRS works every line's next review out
+    again; switching to the ladder keeps the dates, and each line moves on its stage from its next
+    review."""
     v = _raw(s)
+    if scheduler is not None:
+        v["scheduler"] = scheduler
     if retention is not None:
         v["retention"] = retention
     if max_interval is not None:
@@ -106,16 +115,17 @@ def reset(s: Session) -> dict:
 
 
 def rebuild(s: Session, hist: dict | None = None) -> int:
-    """Recompute every reviewed line's memory and due date from its history with the current
-    settings (after a refit or a change of target / maximum wait), and each past review's
-    predicted recall and memory, so the recall card compares against the current model.
-    Returns lines updated."""
+    """Recompute every reviewed line's memory from its history with the current settings (after a
+    refit or a settings change), and each past review's predicted recall and memory, so the recall
+    card compares against the current model. With the FSRS scheduler, also each line's due date
+    and stage label; with the ladder, dates and stages are left alone. Returns lines updated."""
     from sqlalchemy import update
 
     from app.db.models import Line
 
     hist = histories(s, with_ids=True)
-    scheduler = srs.Scheduler(get(s))
+    settings = get(s)
+    scheduler = srs.Scheduler(settings)
     lines = {line.id: line for line in s.scalars(select(Line).where(Line.id.in_(list(hist) or [-1])))}
     review_rows = []
     for line_id, history in hist.items():
@@ -128,7 +138,9 @@ def rebuild(s: Session, hist: dict | None = None) -> int:
         _, memory, interval = results[-1]
         last = history[-1][0]
         line.srs_stability, line.srs_difficulty, line.srs_reviewed_on = memory.stability, memory.difficulty, last
-        line.next_review_on = scheduler.due_on(interval, last)
+        if settings.scheduler == srs.FSRS:
+            line.next_review_on = scheduler.due_on(interval, last)
+            line.stage = srs.stage_of(memory.stability)
     s.flush()
     if review_rows:
         s.execute(update(LineReview), review_rows)

@@ -130,6 +130,13 @@ def test_mistake_drops_two_stages(stage, after):
     assert next_stage(stage, correct=False) == after
 
 
+@pytest.mark.parametrize("stage,after", [(6, 5), (3, 2), (1, 0), (0, 0)])
+def test_opening_lines_drop_one_stage(stage, after):
+    from app.core.scheduling import LINE_LAPSE_DROP
+
+    assert next_stage(stage, correct=False, drop=LINE_LAPSE_DROP) == after
+
+
 @pytest.mark.parametrize("stage,after", [(4, 4), (1, 1), (0, 1)])
 def test_relearning_right_keeps_the_dropped_stage_at_least_one(stage, after):
     assert next_stage(stage, correct=True, relearning=True) == after

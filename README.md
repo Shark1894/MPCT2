@@ -56,6 +56,7 @@ The full plan, decisions and data model are in the project's
 | — | Deviation drill: the app plays your lines and sometimes leaves your repertoire; Dashboard › Deviations | Done |
 | — | FSRS scheduling for lines (target recall, longest wait, fit to your history); recall card: predicted vs actual | Done |
 | — | Line memory: FSRS numbers on the end-of-line card, per-line memory dialog, sort by lowest recall now | Done |
+| — | Scheduler setting: fixed waits (default, mistake drops one stage) or FSRS; FSRS tracked in the background | Done |
 
 ## Using the board
 
@@ -230,12 +231,21 @@ API: `GET/POST /api/openings/{id}/tags` (`{"name", "fen"}`), `PATCH/DELETE /api/
   they come back, and stay visible for that line for the rest of the session, including retries.
 - Wrong move: it snaps back. After 2 wrong tries on a move the piece to move is highlighted; after 3 the move is
   shown as an arrow.
-- Lines are scheduled with **FSRS** (Free Spaced Repetition Scheduler, `fsrs-rs-python`; `app/core/srs.py`). Each
-  line has a memory state: **stability** (days until the chance of playing it perfectly falls to 90%) and
-  **difficulty**. A review is rated **Good** (clean) or **Again** (any mistake; hints only come after wrong tries,
-  so Hard isn't used); FSRS updates the state from the rating and the days since the last review, and the line is
-  due when its predicted chance falls to your **target** (default 90% of lines right), capped at the **longest
-  wait** (default 60 days). After a mistake the line is due again today; FSRS takes same-day reviews into account.
+- **Scheduler** (Stats › Opening recall › Scheduling › Next reviews): **fixed waits** (the default) or **FSRS**.
+  - **Fixed waits** (`app/core/scheduling.py`): each line has a **stage** 0–6 (`lines.stage`) with a wait of
+    0, 1, 3, 7, 14, 30 or 60 days. A clean review when due moves it up a stage; a mistake drops it **one** stage and
+    it's due again today. Put right while relearning, it keeps the dropped stage (at least 1) and waits that long;
+    another mistake doesn't drop it further.
+  - **FSRS** (Free Spaced Repetition Scheduler, `fsrs-rs-python`; `app/core/srs.py`): each line has a memory state,
+    **stability** (days until the chance of playing it perfectly falls to 90%) and **difficulty**. A review is rated
+    **Good** (clean) or **Again** (any mistake; Hard isn't used). The line is due when its predicted chance falls to
+    your **target** (default 90%), capped at the **longest wait** (default 60 days). After a mistake it's due again
+    today. The stage is a label from stability (largest wait above no longer than it).
+  - FSRS tracks every line's memory **whichever scheduler is on**, so predicted recall (end-of-line card, line
+    memory, recall card ticks, Dashboard) is always there. Switching to FSRS works every line's next review and
+    stage out again; switching to fixed waits keeps the dates and each line moves on from its stage at its next
+    review. Migration a7c9e1f3b5d8 added `lines.stage` (from stability) and switched to fixed waits without
+    moving any dates.
 - Clean early reviews (not due yet), clean partial reviews, practice runs and transpositions don't change the
   memory or the schedule; mistakes in early and partial reviews count.
 - **Stages** 0–6 are labels for the screens that use them (comments hidden from stage 2, Mastered from 5, Progress
@@ -253,11 +263,12 @@ API: `GET/POST /api/openings/{id}/tags` (`{"name", "fen"}`), `PATCH/DELETE /api/
   the review history with each review's predicted recall going in and stability after (`GET /api/lines/{id}/memory`).
   Lines can be sorted by **Lowest recall now**. The review response also carries `stability_before`, `difficulty`,
   `days_since` and `counted`; dashboard lines carry `stability` and `recall`.
-- Stats › Opening recall › **Scheduling**: target (80/85/90/95%), longest wait (1–12 months), **Fit to my history**
-  (fits FSRS's 21 parameters to your counted reviews, then works out every line's next review again) and **Back to
+- Stats › Opening recall › **Scheduling**: next reviews (fixed waits / FSRS); with FSRS, target (80/85/90/95%) and
+  longest wait (1–12 months); **Fit to my history** (fits FSRS's 21 parameters to your counted reviews; with FSRS it
+  then works out every line's next review again, with fixed waits it only updates predictions) and **Back to
   defaults**. Settings live in `app_settings` key `srs`; `GET|PATCH /api/srs`, `POST /api/srs/refit`, `/reset`.
-- **Retry** after a failed line is that relearning review: get it right and it counts as correct, and FSRS sets
-  a short wait (usually tomorrow); a mistake keeps it due today. The session summary counts the line as correct. Retrying a line you got right
+- **Retry** after a failed line is that relearning review: get it right and it counts as correct and gets a
+  short wait (fixed waits: its stage's wait, at least a day; FSRS: usually tomorrow); a mistake keeps it due today. The session summary counts the line as correct. Retrying a line you got right
   is practice: recorded, but doesn't change the schedule. Stopping half-way records nothing.
 - Every move tried is stored (`move_attempts`), including the wrong move actually played.
 - **Good move, but not your line**: after a wrong move the engine (in the browser) checks it. If it gives away less

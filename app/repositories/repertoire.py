@@ -203,6 +203,7 @@ def copy_opening(s: Session, opening_id: int, repertoire_id: int, name: str | No
                 "opening_id": new.id,
                 "created_on": ln.created_on,
                 "next_review_on": ln.next_review_on,
+                "stage": ln.stage,
                 "srs_stability": ln.srs_stability,
                 "srs_difficulty": ln.srs_difficulty,
                 "srs_reviewed_on": ln.srs_reviewed_on,

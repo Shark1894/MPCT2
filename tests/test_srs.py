@@ -1,3 +1,4 @@
+import pytest
 from datetime import date, timedelta
 
 from sqlalchemy import text
@@ -42,6 +43,13 @@ def test_fit_returns_a_full_set():
     params = srs.fit(hist)
     assert len(params) == len(srs.DEFAULT_PARAMETERS)
     assert srs.fit([]) == srs.DEFAULT_PARAMETERS
+
+
+@pytest.fixture(autouse=True)
+def fsrs_scheduler(request):
+    """These tests are about FSRS setting the dates: switch from the default ladder."""
+    if "client" in request.fixturenames:
+        request.getfixturevalue("client").patch("/api/srs", json={"scheduler": "fsrs"})
 
 
 def make_line(client):

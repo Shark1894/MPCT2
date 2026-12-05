@@ -118,6 +118,7 @@ class LineMemoryOut(BaseModel):
     days_since: int | None
     recall_now: float | None  # predicted chance of a perfect run today
     recall_at_due: float | None  # ... on the due date (the target, unless capped or overdue)
+    scheduler: str  # 'ladder' or 'fsrs': what set next_review_on
     retention: float  # target recall
     max_interval: int
     fitted: bool  # FSRS parameters fitted to your history (not the defaults)

@@ -93,7 +93,76 @@ def fsrs_steps(ratings):
     return out
 
 
-def test_correct_reviews_build_streak_and_push_review_date(client, rep, db):
+@pytest.fixture
+def fsrs(client):
+    """Schedule lines with FSRS instead of the ladder."""
+    assert client.patch("/api/srs", json={"scheduler": "fsrs"}).json()["scheduler"] == "fsrs"
+
+
+def test_ladder_clean_reviews_climb_the_stages(client, rep, db):
+    o, (line,) = make_opening(client, rep, "Caro", "black", CARO)
+    for n, (stage, days) in enumerate([(1, 1), (2, 3), (3, 7), (4, 14), (5, 30), (6, 60), (6, 60)], start=1):
+        set_review_date(db, line, TODAY)
+        body = review(client, line, perfect(CARO, "black")).json()
+        assert (body["correct"], body["streak"], body["early"], body["counted"]) == (True, stage, False, True)
+        assert body["next_review_on"] == (TODAY + timedelta(days=days)).isoformat()
+        assert body["stability"] is not None and (body["recall"] is None) == (n == 1)  # FSRS tracked alongside
+    assert client.get(f"/api/openings/{o['id']}/training").json()["lines"] == []
+
+
+def test_ladder_mistake_drops_one_stage(client, rep, db):
+    """Stage 4 (14 days) missed: stage 3, due today; put right: 7 days; missed again while
+    relearning: no further drop."""
+    o, (line,) = make_opening(client, rep, "Caro", "black", CARO)
+    for _ in range(4):
+        set_review_date(db, line, TODAY)
+        r = review(client, line, perfect(CARO, "black")).json()
+    assert r["streak"] == 4
+    set_review_date(db, line, TODAY)
+    wrong = [(2, "c7c5"), (2, "c7c6"), (4, "d7d5")]
+    r = review(client, line, wrong).json()
+    assert (r["streak"], r["next_review_on"]) == (3, TODAY.isoformat())
+    r = review(client, line, wrong).json()
+    assert (r["streak"], r["next_review_on"]) == (3, TODAY.isoformat())
+    r = review(client, line, perfect(CARO, "black")).json()
+    assert (r["kind"], r["streak"], r["next_review_on"]) == ("relearn", 3, (TODAY + timedelta(days=7)).isoformat())
+    m = client.get(f"/api/lines/{line}/memory").json()
+    assert (m["stage"], m["scheduler"]) == (3, "ladder")
+
+
+def test_ladder_bottom_miss_comes_back_tomorrow(client, rep, db):
+    o, (line,) = make_opening(client, rep, "Caro", "black", CARO)
+    r = review(client, line, [(2, "c7c5"), (2, "c7c6"), (4, "d7d5")]).json()
+    assert (r["streak"], r["next_review_on"]) == (0, TODAY.isoformat())
+    r = review(client, line, perfect(CARO, "black")).json()
+    assert (r["streak"], r["next_review_on"]) == (1, (TODAY + timedelta(days=1)).isoformat())
+
+
+def test_switching_scheduler(client, rep, db):
+    """To FSRS: dates and stages worked out again from the memory. Back to the ladder: dates kept,
+    the line moves on from its stage at its next review."""
+    o, (line,) = make_opening(client, rep, "Caro", "black", CARO)
+    for _ in range(2):
+        set_review_date(db, line, TODAY)
+        ladder = review(client, line, perfect(CARO, "black")).json()
+    assert (ladder["streak"], ladder["next_review_on"]) == (2, (TODAY + timedelta(days=3)).isoformat())
+    with db.begin() as conn:  # the first review a day earlier, as the ladder's 1-day wait had it
+        conn.execute(text("UPDATE line_reviews SET reviewed_at = reviewed_at - interval '1 day' WHERE id = (SELECT min(id) FROM line_reviews)"))
+    (_, _, _), (_, memory, interval) = srs.replay([(TODAY - timedelta(days=1), srs.GOOD), (TODAY, srs.GOOD)], srs.Scheduler())
+    fsrs_due = (TODAY + timedelta(days=interval)).isoformat()
+    assert client.patch("/api/srs", json={"scheduler": "fsrs"}).json()["scheduler"] == "fsrs"
+    m = client.get(f"/api/lines/{line}/memory").json()
+    assert (m["scheduler"], m["next_review_on"], m["stage"]) == ("fsrs", fsrs_due, srs.stage_of(memory.stability))
+    assert client.patch("/api/srs", json={"scheduler": "ladder"}).json()["scheduler"] == "ladder"
+    back = client.get(f"/api/lines/{line}/memory").json()
+    assert (back["next_review_on"], back["stage"]) == (fsrs_due, m["stage"])  # kept
+    set_review_date(db, line, TODAY)
+    r = review(client, line, perfect(CARO, "black")).json()
+    stage = min(m["stage"] + 1, 6)
+    assert (r["streak"], r["next_review_on"]) == (stage, (TODAY + timedelta(days=(0, 1, 3, 7, 14, 30, 60)[stage])).isoformat())
+
+
+def test_correct_reviews_build_streak_and_push_review_date(client, rep, db, fsrs):
     o, (line,) = make_opening(client, rep, "Caro", "black", CARO)
     expected = fsrs_steps([srs.GOOD] * 6)
     assert [d for _, d in expected] == [2, 11, 46, 60, 60, 60]  # FSRS defaults, capped at 60 days
@@ -162,7 +231,7 @@ def test_relearning_a_well_known_line(client, rep, db):
     assert [tuple(k) for k in kinds[-4:]] == [("due", 3), ("due", 1), ("relearn", 1), ("relearn", 3)]
 
 
-def test_early_clean_review_leaves_schedule_alone(client, rep, db):
+def test_early_clean_review_leaves_schedule_alone(client, rep, db, fsrs):
     """Training a line before it's due can't skip the waits."""
     o, (line,) = make_opening(client, rep, "Caro", "black", CARO)
     first = review(client, line, perfect(CARO, "black")).json()  # new lines are due

@@ -12,7 +12,7 @@ from sqlalchemy.dialects.postgresql import distinct_on
 from sqlalchemy.orm import Session
 
 from app.core import srs
-from app.core.scheduling import user_plays_ply
+from app.core.scheduling import LINE_LAPSE_DROP, next_review_on, next_stage, user_plays_ply
 from app.core.srs import stage_of
 from app.db.models import Line, LineReview, Move, MoveAttempt
 from app.repositories.repertoire import NotFound, _opening_lines_moves, get_opening
@@ -32,12 +32,12 @@ def _latest_real_reviews(s: Session, line_ids: list[int]):
 
 
 def current_streaks(s: Session, line_ids: list[int]) -> dict[int, int]:
-    """Each line's stage label from its FSRS stability (0 if never reviewed)."""
+    """Each line's stage (0 if never reviewed)."""
     if not line_ids:
         return {}
-    rows = s.execute(select(Line.id, Line.srs_stability).where(Line.id.in_(line_ids))).all()
+    rows = s.execute(select(Line.id, Line.stage).where(Line.id.in_(line_ids))).all()
     streaks = dict.fromkeys(line_ids, 0)
-    streaks.update({line_id: stage_of(stability) for line_id, stability in rows})
+    streaks.update(dict(rows))
     return streaks
 
 
@@ -110,9 +110,11 @@ def record_review(
     attempts: every move the user tried, in order: [{"ply": 3, "uci": "g1f3", "loss": 2.1}, ...]
     (loss: win% given away against the engine's best, for wrong moves the browser checked).
     Correctness is decided here against the stored line. The line counts as correct
-    only if no wrong move was played. Scheduling is FSRS (app/core/srs.py): the line's memory
-    is updated (Good, or Again after a mistake) and it's due when its predicted recall falls to
-    the target; after a mistake it's due again today. A review of a line that isn't due yet is
+    only if no wrong move was played. FSRS (app/core/srs.py) updates the line's memory (Good, or
+    Again after a mistake) whichever scheduler is on. The dates come from the scheduler setting:
+    the ladder (app/core/scheduling.py: up a stage when clean, down LINE_LAPSE_DROP after a
+    mistake) or FSRS (due when predicted recall falls to the target). After a mistake it's due
+    again today either way. A review of a line that isn't due yet is
     early: if clean it leaves the memory and schedule alone; a mistake counts as usual. Every one of the user's moves must have been played
     correctly in the end (hints guarantee that), otherwise the review is incomplete and
     rejected.
@@ -159,7 +161,7 @@ def record_review(
 
     latest = _latest_real_reviews(s, [line_id])
     relearning = bool(latest) and not latest[0][2]
-    previous = stage_of(line.srs_stability)
+    previous = line.stage
     practice = practice or transposed
     # Early: the line isn't due yet. A clean early run counts towards accuracy but can't
     # move the line up a stage (otherwise training it repeatedly would skip the waits);
@@ -175,7 +177,8 @@ def record_review(
     else:
         kind = "relearn" if relearning else "early" if early else "due"
     rating = recall = memory = None
-    scheduler = srs.Scheduler(srs_settings.get(s))
+    settings = srs_settings.get(s)
+    scheduler = srs.Scheduler(settings)
     stability_before, gap = line.srs_stability, (date.today() - line.srs_reviewed_on).days if line.srs_reviewed_on else None
     if practice or ((early or partial) and correct):
         streak = previous  # no change to the memory or schedule
@@ -187,8 +190,13 @@ def record_review(
         recall = scheduler.retrievability(before, days)
         memory, interval = scheduler.review(before, rating, days)
         line.srs_stability, line.srs_difficulty, line.srs_reviewed_on = memory.stability, memory.difficulty, today
-        line.next_review_on = scheduler.due_on(interval, today)
-        streak = stage_of(memory.stability)
+        if settings.scheduler == srs.FSRS:
+            line.next_review_on = scheduler.due_on(interval, today)
+            streak = stage_of(memory.stability)
+        else:
+            streak = next_stage(previous, correct, relearning, drop=LINE_LAPSE_DROP)
+            line.next_review_on = next_review_on(streak, correct, today)
+        line.stage = streak
 
     review = LineReview(
         line_id=line_id,
@@ -253,7 +261,8 @@ def line_memory(s: Session, line_id: int, history_limit: int = 50) -> dict:
     ).all()
     return {
         "line_id": line.id,
-        "stage": stage_of(line.srs_stability),
+        "stage": line.stage,
+        "scheduler": settings.scheduler,
         "stability": line.srs_stability,
         "difficulty": line.srs_difficulty,
         "reviewed_on": line.srs_reviewed_on,

@@ -74,7 +74,11 @@ class Line(Base):
     opening_id: Mapped[int] = mapped_column(ForeignKey("openings.id", ondelete="CASCADE"))
     created_on: Mapped[date] = mapped_column(Date, server_default=func.current_date())
     next_review_on: Mapped[date] = mapped_column(Date, server_default=func.current_date())
-    # FSRS memory (app/core/srs.py): null until the line's first counted review
+    # Stage 0-6: sets the wait on the fixed ladder (app/core/scheduling.py); with the FSRS
+    # scheduler it's the label of the stability.
+    stage: Mapped[int] = mapped_column(SmallInteger, server_default="0", default=0)
+    # FSRS memory (app/core/srs.py): null until the line's first counted review. Kept up to date
+    # whichever scheduler sets the dates, so its predictions are always there.
     srs_stability: Mapped[float | None]
     srs_difficulty: Mapped[float | None]
     srs_reviewed_on: Mapped[date | None] = mapped_column(Date)
