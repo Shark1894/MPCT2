@@ -433,6 +433,16 @@ body.engine-on {
   color: var(--orchid);
 }
 
+.explorer-move.paused {
+  border-left-color: var(--text-dim);
+  border-left-style: dotted;
+  opacity: 0.65;
+}
+
+.explorer-move.paused .count {
+  font-style: italic;
+}
+
 .explorer-move.via-reply {
   border-left-style: dashed;
   background: transparent;
@@ -488,7 +498,12 @@ body.engine-on {
   color: var(--text-dim);
 }
 
-.line-actions,
+.line-actions {
+  display: grid;
+  grid-template-columns: repeat(3, 1fr);
+  gap: 6px;
+}
+
 .tool-buttons,
 .fen-actions {
   display: grid;
@@ -1917,7 +1932,7 @@ body.engine-on .history {
 
 .dash-line {
   display: grid;
-  grid-template-columns: minmax(0, 1fr) 140px 90px 150px 330px;
+  grid-template-columns: minmax(0, 1fr) 140px 90px 150px 400px;
   align-items: center;
   gap: 12px;
   padding: 10px 16px;
@@ -1976,7 +1991,9 @@ body.engine-on .history {
 
 .dash-actions-row {
   display: grid;
-  grid-template-columns: 36px repeat(4, 1fr);
+  grid-template-columns: 36px;
+  grid-auto-flow: column;
+  grid-auto-columns: minmax(0, 1fr); /* Train/Resume, Show, Reset, Pause (live lines), Delete */
   gap: 6px;
 }
 
@@ -2872,6 +2889,9 @@ button.br-row:hover {
 /* Dashboard › Deviations */
 .dev-card, .alt-card { margin-bottom: 16px; }
 .dev-card .pp-list, .alt-card .pp-list { margin-top: 8px; }
+.checks-card .pp-list, .paused-card .pp-list { margin-top: 8px; }
+.dash-line.is-paused .dash-moves, .dash-line.is-paused .dash-due { color: var(--text-dim); }
+.dash-line.is-paused .dash-due { font-style: italic; }
 .dev-pill {
   display: inline-block;
   margin-left: 4px;

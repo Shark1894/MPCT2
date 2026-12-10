@@ -34,7 +34,10 @@ def positions(s: Session, opening_id: int, tag_id: int | None = None) -> dict:
         tag = tag_in_opening(s, opening_id, tag_id)
         root_key = s.scalar(select(Position.key).where(Position.id == tag.position_id))
     rows = s.execute(
-        select(Move.line_id, Move.uci).join(Line, Line.id == Move.line_id).where(Line.opening_id == opening_id).order_by(Move.line_id, Move.ply)
+        select(Move.line_id, Move.uci)
+        .join(Line, Line.id == Move.line_id)
+        .where(Line.opening_id == opening_id, Line.paused_at.is_(None))
+        .order_by(Move.line_id, Move.ply)
     ).all()
     lines: dict[int, list[str]] = {}
     for line_id, uci in rows:

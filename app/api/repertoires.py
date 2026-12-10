@@ -10,6 +10,7 @@ from sqlalchemy.orm import Session
 
 from app.api import schemas as sch
 from app.db.session import get_session
+from app.repositories import paused as paused_repo
 from app.repositories import repertoire as repo
 
 router = APIRouter(prefix="/api", tags=["repertoire"])
@@ -93,10 +94,53 @@ def add_line(opening_id: int, body: sch.LineIn, s: Db, response: Response):
     return result.__dict__
 
 
-@router.get("/openings/{opening_id}/lines/through", response_model=sch.LineCountOut)
+@router.get("/openings/{opening_id}/lines/through", response_model=sch.LinesThroughOut)
 def count_lines_through(opening_id: int, fen: Fen, s: Db):
-    """How many lines a delete at this position would remove (for the confirmation prompt)."""
-    return {"lines": len(repo.lines_through(s, opening_id, fen))}
+    """How many lines pass through this position (for the delete / pause prompts): all, live, paused."""
+    paused = len(repo.lines_through(s, opening_id, fen, paused=True))
+    total = len(repo.lines_through(s, opening_id, fen))
+    return {"lines": total, "live": total - paused, "paused": paused}
+
+
+@router.post("/openings/{opening_id}/lines/through/pause", response_model=sch.PauseOut)
+def pause_lines_through(opening_id: int, fen: Fen, s: Db):
+    """Pause every live line of the opening through this position (one branch)."""
+    return {"paused": paused_repo.pause_lines(s, repo.lines_through(s, opening_id, fen, paused=False))}
+
+
+@router.post("/openings/{opening_id}/lines/through/resume", response_model=sch.ResumeOut)
+def resume_lines_through(opening_id: int, fen: Fen, body: sch.ResumeIn, s: Db):
+    """Resume the paused lines through this position. Clashes with live lines stop it unless
+    swap (pause the clashing lines instead) or force; see the response's conflicts."""
+    ids = repo.lines_through(s, opening_id, fen, paused=True)
+    return paused_repo.resume_lines(s, ids, swap=body.swap, force=body.force)
+
+
+@router.post("/lines/pause", response_model=sch.PauseOut)
+def pause_lines(body: sch.LineIdsIn, s: Db):
+    return {"paused": paused_repo.pause_lines(s, body.line_ids)}
+
+
+@router.post("/lines/resume", response_model=sch.ResumeOut)
+def resume_lines(body: sch.ResumeLinesIn, s: Db):
+    return paused_repo.resume_lines(s, body.line_ids, swap=body.swap, force=body.force)
+
+
+@router.get("/openings/{opening_id}/paused", response_model=list[sch.PausedBranchOut])
+def paused_branches(opening_id: int, s: Db):
+    return paused_repo.paused_branches(s, opening_id)
+
+
+@router.get("/repertoires/{repertoire_id}/conflicts", response_model=list[sch.ConflictOut])
+def repertoire_conflicts(repertoire_id: int, s: Db):
+    """Positions where it's your move and your live lines give more than one move."""
+    return paused_repo.repertoire_conflicts(s, repertoire_id)
+
+
+@router.post("/repertoires/{repertoire_id}/conflicts/keep", response_model=sch.PauseOut)
+def keep_move(repertoire_id: int, body: sch.KeepMoveIn, s: Db):
+    """Keep this move in the position: pause the live lines that play another."""
+    return {"paused": paused_repo.keep_move(s, repertoire_id, body.color, body.position_id, body.uci)}
 
 
 @router.delete("/openings/{opening_id}/lines/through", response_model=sch.LineCountOut)

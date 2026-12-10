@@ -28,6 +28,7 @@ The full plan, decisions and data model are in the project's
 | 7b | Play against the engine | Done |
 | 8 | Games database: save, edit, PGN import/export, compare with repertoire | Done |
 | — | Bookmarked lines; engine review of the moves on the board | Done |
+| — | Paused lines; repertoire checks (one move per position) | Done |
 | — | Repertoire in the wild: watched positions in tournament games | Done |
 | — | Puzzles: the Lichess puzzle database, your own puzzle rating | Done |
 | — | Puzzles from your own games, with spaced repetition | Done |
@@ -91,6 +92,8 @@ The full plan, decisions and data model are in the project's
   positions that aren't in your lines too.
 - **Add line** saves the moves up to the current position. It reports whether that created a new line, extended
   an existing one, or was already covered.
+- **Pause line** pauses every line in the opening that passes through the current position (see Paused lines
+  below); in a position whose lines are all paused it reads **Resume line**.
 - **Delete line** deletes every line in the opening that passes through the current position, after confirming
   how many.
 - **Comment** notes are saved automatically as you type, per repertoire. The previous position's comment is
@@ -112,6 +115,12 @@ en passant square that allows no capture are ignored, so transpositions match.
 | `POST /api/openings/{id}/lines` | Save moves `{"moves": ["e2e4", ...]}`: `created`, `extended` or `exists` |
 | `GET/DELETE /api/openings/{id}/lines/through?fen=` | Count / delete the lines passing through a position |
 | `DELETE /api/lines/{id}` | Delete one line |
+| `POST /api/openings/{id}/lines/through/pause?fen=` | Pause the live lines through a position |
+| `POST /api/openings/{id}/lines/through/resume?fen=` | Resume the paused lines through a position `{"swap": false, "force": false}` |
+| `POST /api/lines/pause`, `POST /api/lines/resume` | Same by id: `{"line_ids": [...]}` (resume also takes `swap`/`force`) |
+| `GET /api/openings/{id}/paused` | The opening's paused branches (lines paused together, with the moves they share) |
+| `GET /api/repertoires/{id}/conflicts` | Repertoire checks: positions where your live lines give more than one move |
+| `POST /api/repertoires/{id}/conflicts/keep` | Keep one move there `{"color", "position_id", "uci"}`: pauses the live lines with the others |
 | `PUT/DELETE /api/lines/{id}/bookmark` | Bookmark a line (optional note) / remove the bookmark |
 | `GET /api/openings/{id}/explorer?fen=` | Repertoire moves from a position, with line counts, then moves that transpose into the lines (`transposes`, blue), then moves leading into a position of another opening of the same repertoire and colour, by transposition or where the openings split (`opening: {id, name}`, orchid); on their move, last, their other moves after which you have a move back into the lines or another opening (`reply: {uci, san}`, faint dashed rows and arrows). Each row's `tag` names the branch tag on the position it leads to |
 | `GET/PUT /api/repertoires/{id}/comment` | Read / save a position comment (empty comment deletes it) |
@@ -282,7 +291,7 @@ API: `GET/POST /api/openings/{id}/tags` (`{"name", "fen"}`), `PATCH/DELETE /api/
   nothing). Transposing out of the same line again on the retry is a miss, and the move is shown.
 - **Moves you keep playing instead**: the same move instead of your repertoire's in a position, 3 or more times, each
   within 5% of the best, is listed on Dashboard › Deviations with **Make this my move** (adds it as a line and shows
-  it on the board; your old branch stays until you delete it) and **Keep mine** (hidden until 3 more). The end card
+  it on the board; your old branch is paused, so you can resume it later) and **Keep mine** (hidden until 3 more). The end card
   and the session summary say when one first gets there.
 - **Play on vs engine** (on the end-of-line card) carries on from the line's final position against Stockfish, with
   you on the repertoire's side, to practise the middlegame plans. It asks only for a strength (the last one used is
@@ -394,7 +403,7 @@ between them):
   branch to open that opening's Progress tab filtered to it. **Training activity**: a grid of the last 26 weeks (shade =
   reviews that day), your current and longest run of consecutive training days, and how many days you trained.
 - **Lines**: sort (next review, weakest, lowest streak, move order), show (all, due, not reviewed yet, recent
-  mistakes, bookmarked) and search by move (`Bf5`, `3.e5`). Choices are remembered. Each line shows its next review,
+  mistakes, bookmarked, paused) and search by move (`Bf5`, `3.e5`). Choices are remembered. Each line shows its next review,
   streak and last 5 results, with **☆** (bookmark), **Train**, **Show**, **Reset** (clears its history, due today)
   and **Delete**. On phones lines are cards. When Show or the search narrows the list, **Train shown (n)** trains
   exactly those lines in that order (**Train bookmarked (n)** with the Bookmarked filter).
@@ -409,6 +418,26 @@ between them):
   **Due over the next 2 weeks**:
   lines due each day (overdue lines count as today), plus how many are due later.
 - **Gaps**: the repertoire gap finder (see below).
+
+### Paused lines and repertoire checks
+
+Pause branches you don't want to play for a while without losing them: **Pause line** on the board pauses every
+line through the position, **Pause** on a dashboard line pauses just that one. A paused line keeps its moves, stage
+and history, but isn't due, trained, drilled (position drill, deviation drill), counted in the stats, or treated
+as your repertoire (transpositions, puzzles from your games, Games' compare with repertoire). The explorer still
+lists its moves, greyed and dotted (*paused · n lines*), so you can browse them. Adding moves to a paused line keeps
+it paused (the toast says so).
+
+**Resume** (on the board in the paused branch, the Overview's **Paused branches** card, or **Lines › Show › Paused**)
+makes the lines due today with the stage they had: get them right and they carry on up; a mistake drops them as
+usual.
+
+**Repertoire checks** (Overview): positions where it's your move and your live lines give more than one move,
+across every opening of that colour in the repertoire (positions are matched whatever the move order). Their
+replies branching is normal and never counts. **Keep Bb5** pauses the lines with the other move. The same check
+runs when you resume (if it would clash: **Swap** pauses the live lines with the other move instead, **Resume
+anyway** keeps both) and when you add a line (**Use the new move** pauses the lines with the old one, **Keep
+both**). **Make this my move** (moves you keep playing instead) pauses your old branch.
 
 ### Bookmarks
 
@@ -1064,6 +1093,7 @@ MPCT_URL=http://localhost:8010/ node tests/e2e/drill.e2e.cjs        # empty data
 MPCT_URL=http://localhost:8010/ node tests/e2e/continue.e2e.cjs     # empty database, real engine (play on after a line)
 MPCT_URL=http://localhost:8010/ node tests/e2e/insights.e2e.cjs     # empty database
 MPCT_URL=http://localhost:8010/ node tests/e2e/bookmarks.e2e.cjs    # empty database
+MPCT_URL=http://localhost:8010/ node tests/e2e/paused.e2e.cjs       # empty database (paused lines, repertoire checks)
 MPCT_URL=http://localhost:8010/ node tests/e2e/review.e2e.cjs       # empty database, real engine
 MPCT_URL=http://localhost:8010/ node tests/e2e/pass.e2e.cjs         # empty database (passing a move)
 # empty database, server started with WILD_FETCH=false; loads games with the import tool:

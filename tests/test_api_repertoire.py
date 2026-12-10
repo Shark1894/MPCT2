@@ -84,7 +84,7 @@ def test_opening_crud_and_summary(client, rep):
 def test_add_new_line_generates_san(client, opening):
     r = add(client, opening, RUY)
     assert r.status_code == 201
-    assert r.json() == {"status": "created", "line_id": r.json()["line_id"], "moves_added": 5}
+    assert r.json() == {"status": "created", "line_id": r.json()["line_id"], "moves_added": 5, "paused": False, "conflicts": []}
     lines = client.get(f"/api/openings/{opening['id']}/lines").json()
     assert [m["san"] for m in lines[0]["moves"]] == ["e4", "e5", "Nf3", "Nc6", "Bb5"]
     assert lines[0]["next_review_on"] == date.today().isoformat()
@@ -95,7 +95,7 @@ def test_add_same_or_prefix_is_a_no_op(client, opening, db):
     for moves in (RUY, RUY[:2]):
         r = add(client, opening, moves)
         assert r.status_code == 200
-        assert r.json() == {"status": "exists", "line_id": line_id, "moves_added": 0}
+        assert r.json() == {"status": "exists", "line_id": line_id, "moves_added": 0, "paused": False, "conflicts": []}
     assert count(db, "lines") == 1
 
 
@@ -106,7 +106,7 @@ def test_extension_stores_correct_san_and_makes_line_due(client, opening, db):
         conn.execute(text("UPDATE lines SET next_review_on = :d"), {"d": date.today() + timedelta(days=30)})
 
     r = add(client, opening, RUY + ["a7a6", "b5a4"])
-    assert r.json() == {"status": "extended", "line_id": line_id, "moves_added": 2}
+    assert r.json() == {"status": "extended", "line_id": line_id, "moves_added": 2, "paused": False, "conflicts": []}
     line = client.get(f"/api/openings/{opening['id']}/lines").json()[0]
     assert [m["san"] for m in line["moves"]] == ["e4", "e5", "Nf3", "Nc6", "Bb5", "a6", "Ba4"]
     assert [m["ply"] for m in line["moves"]] == [1, 2, 3, 4, 5, 6, 7]
@@ -157,7 +157,7 @@ def test_explorer_counts_moves_from_position(client, opening):
     oid = opening["id"]
 
     start = client.get(f"/api/openings/{oid}/explorer", params={"fen": START}).json()
-    assert start == [{"uci": "e2e4", "san": "e4", "lines": 2, "transposes": False, "opening": None, "reply": None, "tag": None}, {"uci": "d2d4", "san": "d4", "lines": 1, "transposes": False, "opening": None, "reply": None, "tag": None}]
+    assert start == [{"uci": "e2e4", "san": "e4", "lines": 2, "paused": 0, "transposes": False, "opening": None, "reply": None, "tag": None}, {"uci": "d2d4", "san": "d4", "lines": 1, "paused": 0, "transposes": False, "opening": None, "reply": None, "tag": None}]
 
     pos = "r1bqkbnr/pppp1ppp/2n5/4p3/4P3/5N2/PPPP1PPP/RNBQKB1R w KQkq - 2 3"
     moves = client.get(f"/api/openings/{oid}/explorer", params={"fen": pos}).json()
@@ -166,7 +166,7 @@ def test_explorer_counts_moves_from_position(client, opening):
     unknown = "rnbqkbnr/pppppppp/8/8/8/5N2/PPPPPPPP/RNBQKB1R b KQkq - 1 1"
     # after 1.Nf3 (not in the lines): …e5 lets you play 2.e4, reaching 1.e4 e5 2.Nf3
     assert client.get(f"/api/openings/{oid}/explorer", params={"fen": unknown}).json() == [
-        {"uci": "e7e5", "san": "e5", "lines": 2, "transposes": True, "opening": None, "reply": {"uci": "e2e4", "san": "e4"}, "tag": None}
+        {"uci": "e7e5", "san": "e5", "lines": 2, "paused": 0, "transposes": True, "opening": None, "reply": {"uci": "e2e4", "san": "e4"}, "tag": None}
     ]
 
 
@@ -175,7 +175,7 @@ def test_explorer_ignores_en_passant_field_and_counters(client, opening):
     add(client, opening, RUY)
     for fen in (AFTER_E4, AFTER_E4.replace(" e3 0 1", " - 5 40")):
         assert client.get(f"/api/openings/{opening['id']}/explorer", params={"fen": fen}).json() == [
-            {"uci": "e7e5", "san": "e5", "lines": 1, "transposes": False, "opening": None, "reply": None, "tag": None}
+            {"uci": "e7e5", "san": "e5", "lines": 1, "paused": 0, "transposes": False, "opening": None, "reply": None, "tag": None}
         ]
 
 
@@ -194,12 +194,12 @@ def test_explorer_moves_that_transpose_into_the_lines(client, opening):
     oid = opening["id"]
     fen = "rnbqkbnr/ppp2ppp/4p3/3p4/3P4/5N2/PPP1PPPP/RNBQKB1R w KQkq - 0 3"  # d4 d5 Nf3 e6
     assert client.get(f"/api/openings/{oid}/explorer", params={"fen": fen}).json() == [
-        {"uci": "c2c4", "san": "c4", "lines": 2, "transposes": True, "opening": None, "reply": None, "tag": None}
+        {"uci": "c2c4", "san": "c4", "lines": 2, "paused": 0, "transposes": True, "opening": None, "reply": None, "tag": None}
     ]
     # in the lines: their own moves first, then any move into another part of them
     after_c4 = "rnbqkbnr/ppp1pppp/8/3p4/2PP4/8/PP2PPPP/RNBQKBNR b KQkq - 0 2"
     moves = client.get(f"/api/openings/{oid}/explorer", params={"fen": after_c4}).json()
-    assert moves[0] == {"uci": "e7e6", "san": "e6", "lines": 2, "transposes": False, "opening": None, "reply": None, "tag": None}
+    assert moves[0] == {"uci": "e7e6", "san": "e6", "lines": 2, "paused": 0, "transposes": False, "opening": None, "reply": None, "tag": None}
     assert all(m["transposes"] for m in moves[1:])
 
 
@@ -213,8 +213,8 @@ def test_explorer_moves_that_transpose_into_another_opening(client, rep, opening
     fen = "rnbqkbnr/ppp2ppp/4p3/3p4/3P4/5N2/PPP1PPPP/RNBQKB1R w KQkq - 0 3"  # d4 d5 Nf3 e6
     moves = client.get(f"/api/openings/{london['id']}/explorer", params={"fen": fen}).json()
     assert moves == [
-        {"uci": "c1f4", "san": "Bf4", "lines": 1, "transposes": False, "opening": None, "reply": None, "tag": None},
-        {"uci": "c2c4", "san": "c4", "lines": 2, "transposes": False, "opening": {"id": qgd["id"], "name": "QGD"}, "reply": None, "tag": None},
+        {"uci": "c1f4", "san": "Bf4", "lines": 1, "paused": 0, "transposes": False, "opening": None, "reply": None, "tag": None},
+        {"uci": "c2c4", "san": "c4", "lines": 2, "paused": 0, "transposes": False, "opening": {"id": qgd["id"], "name": "QGD"}, "reply": None, "tag": None},
     ]
     # openings sharing the moves so far and splitting here: 2.c4 after 1.d4 d5 leads into the QGD
     after_d4_d5 = "rnbqkbnr/ppp1pppp/8/3p4/3P4/8/PPP1PPPP/RNBQKBNR w KQkq - 0 2"
@@ -245,8 +245,8 @@ def test_explorer_opponent_reply_covered_by_another_opening(client, rep, opening
     fen = "rnbqkb1r/pppppppp/5n2/8/3P4/2N5/PPP1PPPP/R1BQKBNR b KQkq - 2 2"
     moves = client.get(f"/api/openings/{a['id']}/explorer", params={"fen": fen}).json()
     assert moves == [
-        {"uci": "c7c5", "san": "c5", "lines": 1, "transposes": False, "opening": None, "reply": None, "tag": None},
-        {"uci": "d7d5", "san": "d5", "lines": 1, "transposes": False, "opening": {"id": b["id"], "name": "Jobava d5"}, "reply": None, "tag": None},
+        {"uci": "c7c5", "san": "c5", "lines": 1, "paused": 0, "transposes": False, "opening": None, "reply": None, "tag": None},
+        {"uci": "d7d5", "san": "d5", "lines": 1, "paused": 0, "transposes": False, "opening": {"id": b["id"], "name": "Jobava d5"}, "reply": None, "tag": None},
     ]
 
 
@@ -261,7 +261,7 @@ def test_explorer_their_move_then_yours_back_into_the_lines(client, rep, opening
     moves = client.get(f"/api/openings/{oid}/explorer", params={"fen": after_nf3}).json()
     by_san = {m["san"]: m for m in moves}
     assert by_san["c6"] == {
-        "uci": "c7c6", "san": "c6", "lines": 1, "transposes": True, "opening": None, "reply": {"uci": "c2c4", "san": "c4"}, "tag": None
+        "uci": "c7c6", "san": "c6", "lines": 1, "paused": 0, "transposes": True, "opening": None, "reply": {"uci": "c2c4", "san": "c4"}, "tag": None
     }
     assert all(m["reply"] for m in moves)  # nothing here is in the lines directly
     # on your own move there's no look-ahead
@@ -287,7 +287,7 @@ def test_explorer_their_move_then_yours_into_another_opening(client, rep, openin
 
     d5 = {m["san"]: m for m in client.get(url, params={"fen": after_c4}).json()}["d5"]
     assert d5 == {
-        "uci": "d7d5", "san": "d5", "lines": 1, "transposes": False,
+        "uci": "d7d5", "san": "d5", "lines": 1, "paused": 0, "transposes": False,
         "opening": {"id": qgd["id"], "name": "QGD"}, "reply": {"uci": "d2d4", "san": "d4"}, "tag": None,
     }
 
@@ -330,7 +330,7 @@ def test_delete_lines_through_position(client, opening, db):
     oid = opening["id"]
     url = f"/api/openings/{oid}/lines/through"
 
-    assert client.get(url, params={"fen": AFTER_E4_E5}).json() == {"lines": 2}
+    assert client.get(url, params={"fen": AFTER_E4_E5}).json() == {"lines": 2, "live": 2, "paused": 0}
     assert client.delete(url, params={"fen": AFTER_E4_E5}).json() == {"lines": 2}
     assert [line["moves"][0]["san"] for line in client.get(f"/api/openings/{oid}/lines").json()] == ["d4"]
     assert count(db, "moves") == 2  # moves of deleted lines cascaded away

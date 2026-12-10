@@ -101,7 +101,8 @@ def list_tags(s: Session, opening_id: int) -> list[dict]:
         .join(Position, Position.id == OpeningTag.position_id)
         .where(OpeningTag.opening_id == opening_id)
     ).all()
-    lines = tagged_line_ids(s, opening_id)
+    live = set(s.scalars(select(Line.id).where(Line.opening_id == opening_id, Line.paused_at.is_(None))))
+    lines = {t: ids & live for t, ids in tagged_line_ids(s, opening_id).items()}  # paused lines left out
     due_ids = set(
         s.scalars(select(Line.id).where(Line.opening_id == opening_id, Line.next_review_on <= date.today()))
     )

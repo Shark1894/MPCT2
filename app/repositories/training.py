@@ -58,6 +58,8 @@ def training_lines(
 
     opening = get_opening(s, opening_id)
     q = select(Line).where(Line.opening_id == opening_id)
+    if line_id is None:
+        q = q.where(Line.paused_at.is_(None))  # paused lines only when asked for by id
     if tag_id is not None:
         q = q.where(Line.id.in_(lines_with_tag(s, opening_id, tag_id, rest) or {-1}))
     if line_id is not None:
@@ -386,7 +388,7 @@ def list_alternatives(s: Session, opening_id: int) -> list[dict]:
     rows = s.execute(
         select(Move.position_before_id, Move.line_id, Move.ply, Move.uci, Move.san)
         .join(Line, Line.id == Move.line_id)
-        .where(Line.opening_id == opening_id)
+        .where(Line.opening_id == opening_id, Line.paused_at.is_(None))
         .order_by(Move.line_id, Move.ply)
     ).all()
     color = opening.color
@@ -463,6 +465,7 @@ def find_transposition(s: Session, opening_id: int, fen: str, exclude_line_id: i
             Opening.repertoire_id == opening.repertoire_id,
             Opening.color == opening.color,
             Line.id != (exclude_line_id or -1),
+            Line.paused_at.is_(None),
         )
     ).all()
     rows = [r for r in rows if not user_plays_ply(r.ply, opening.color)]  # the opponent moves next

@@ -330,6 +330,7 @@
             <div id="explorer" class="explorer"></div>
             <div class="line-actions">
               <button id="line-add" type="button" title="Save the moves up to this position as a line">Add line</button>
+              <button id="line-pause" type="button" title="Pause every line through this position: kept, but not due or trained until resumed">Pause line</button>
               <button id="line-delete" type="button" title="Delete every line through this position">Delete line</button>
             </div>
           </div>
@@ -502,6 +503,18 @@
             </div>
           </section>
         </div>
+        <div class="dash-band">
+          <section class="dash-card checks-card" aria-labelledby="checks-title">
+            <h2 id="checks-title" class="dash-h">Repertoire checks <span class="meta">one move per position</span></h2>
+            <p id="checks-status" class="meta"></p>
+            <ol id="checks-list" class="pp-list checks-list"></ol>
+          </section>
+          <section id="paused-card" class="dash-card paused-card" aria-labelledby="paused-title" hidden>
+            <h2 id="paused-title" class="dash-h">Paused branches <span id="paused-opening" class="meta"></span></h2>
+            <p class="meta">Kept with their stage, but not due or trained. Resumed lines are due today.</p>
+            <ol id="paused-list" class="pp-list paused-list"></ol>
+          </section>
+        </div>
       </div>
 
       <div id="dash-pane-lines" class="dash-pane" role="tabpanel" aria-labelledby="dash-tab-lines" hidden>
@@ -522,6 +535,7 @@
               <option value="new">Not reviewed yet</option>
               <option value="mistakes">Recent mistakes</option>
               <option value="bookmarked">Bookmarked</option>
+              <option value="paused">Paused</option>
             </select>
           </label>
           <label class="dash-search">Move

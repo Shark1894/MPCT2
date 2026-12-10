@@ -160,7 +160,7 @@ def _in_repertoire(s: Session, key: str, uci: str, color: str) -> bool:
             .join(Position, Position.id == Move.position_before_id)
             .join(Line, Line.id == Move.line_id)
             .join(Opening, Opening.id == Line.opening_id)
-            .where(Position.key == key, Move.uci == uci, Opening.color == color)
+            .where(Position.key == key, Move.uci == uci, Opening.color == color, Line.paused_at.is_(None))
             .limit(1)
         )
     )

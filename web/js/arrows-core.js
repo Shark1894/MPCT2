@@ -32,6 +32,8 @@ export const EXPLORER_BRUSHES = {
   // their move after which you have a move back into the lines / another opening: thin and faint
   viaReply: { key: 'vr', color: '#3c7fd6', opacity: 0.45, lineWidth: 5 },
   viaReplyOpening: { key: 'vo', color: '#c35bd6', opacity: 0.45, lineWidth: 5 },
+  // a move only in paused lines: thin and grey
+  paused: { key: 'pz', color: '#8a8f98', opacity: 0.5, lineWidth: 6 },
 };
 
 /** The Arrows setting: which lines get an arrow. */

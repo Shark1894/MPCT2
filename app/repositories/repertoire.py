@@ -88,16 +88,22 @@ def delete_repertoire(s: Session, repertoire_id: int) -> None:
 
 def _opening_summary(s: Session, opening: Opening) -> dict:
     today = date.today()
-    total, due = s.execute(
-        select(func.count(Line.id), func.count(Line.id).filter(Line.next_review_on <= today)).where(
-            Line.opening_id == opening.id
-        )
+    live = Line.paused_at.is_(None)
+    total, due, paused = s.execute(
+        select(
+            func.count(Line.id).filter(live),
+            func.count(Line.id).filter(live, Line.next_review_on <= today),
+            func.count(Line.id).filter(Line.paused_at.is_not(None)),
+        ).where(Line.opening_id == opening.id)
     ).one()
-    next_review = s.scalar(select(func.min(Line.next_review_on)).where(Line.opening_id == opening.id))
+    next_review = s.scalar(select(func.min(Line.next_review_on)).where(Line.opening_id == opening.id, live))
     from app.db.models import DeviationItem
 
     deviations_due = s.scalar(
-        select(func.count(DeviationItem.id)).where(
+        select(func.count(DeviationItem.id))
+        .outerjoin(Line, Line.id == DeviationItem.line_id)
+        .where(
+            Line.paused_at.is_(None),  # not for paused lines
             DeviationItem.opening_id == opening.id,
             DeviationItem.dismissed.is_(False),
             DeviationItem.next_review_on <= today,
@@ -109,8 +115,9 @@ def _opening_summary(s: Session, opening: Opening) -> dict:
         "name": opening.name,
         "color": opening.color,
         "created_on": opening.created_on,
-        "lines": total,
+        "lines": total,  # live lines (paused ones are counted separately)
         "due": due,
+        "paused": paused,
         "next_review_on": next_review,
         "deviations_due": deviations_due,
     }
@@ -209,6 +216,7 @@ def copy_opening(s: Session, opening_id: int, repertoire_id: int, name: str | No
                 "srs_reviewed_on": ln.srs_reviewed_on,
                 "bookmarked_at": ln.bookmarked_at,
                 "bookmark_note": ln.bookmark_note,
+                "paused_at": ln.paused_at,
             }
             for ln in lines
         ],
@@ -352,6 +360,8 @@ class AddLineResult:
     status: str  # "created" | "extended" | "exists"
     line_id: int
     moves_added: int
+    paused: bool = False  # the line is in a paused branch (adding doesn't resume it)
+    conflicts: list | None = None  # positions where the line gives a second move (live lines)
 
 
 def _opening_lines_uci(s: Session, opening_id: int) -> dict[int, list[str]]:
@@ -375,7 +385,8 @@ def add_line(s: Session, opening_id: int, ucis: list[str]) -> AddLineResult:
     plan = plan_line([m.uci for m in walked], _opening_lines_uci(s, opening_id))
 
     if plan.kind == "exists":
-        return AddLineResult("exists", plan.line_id, 0)
+        line = s.get(Line, plan.line_id)
+        return AddLineResult("exists", plan.line_id, 0, paused=line.paused_at is not None, conflicts=_conflicts_for(s, line))
 
     ids = ensure_positions(s, {m.key_before for m in walked} | {m.key_after for m in walked})
     if plan.kind == "new":
@@ -401,7 +412,19 @@ def add_line(s: Session, opening_id: int, ucis: list[str]) -> AddLineResult:
         for m in new_moves
     )
     s.flush()
-    return AddLineResult("created" if plan.kind == "new" else "extended", line.id, len(new_moves))
+    return AddLineResult(
+        "created" if plan.kind == "new" else "extended",
+        line.id,
+        len(new_moves),
+        paused=line.paused_at is not None,
+        conflicts=_conflicts_for(s, line),
+    )
+
+
+def _conflicts_for(s: Session, line: Line) -> list:
+    from app.repositories.paused import conflicts_for_lines
+
+    return [] if line.paused_at is not None else conflicts_for_lines(s, [line.id])
 
 
 def list_lines(s: Session, opening_id: int) -> list[dict]:
@@ -413,6 +436,7 @@ def list_lines(s: Session, opening_id: int) -> list[dict]:
             "id": line.id,
             "created_on": line.created_on,
             "next_review_on": line.next_review_on,
+            "paused": line.paused_at is not None,
             "moves": moves.get(line.id, []),
         }
         for line in lines
@@ -432,24 +456,26 @@ def _opening_lines_moves(s: Session, opening_id: int) -> dict[int, list[dict]]:
     return out
 
 
-def lines_through(s: Session, opening_id: int, fen: str) -> list[int]:
-    """IDs of the opening's lines that pass through the position (including the start)."""
+def lines_through(s: Session, opening_id: int, fen: str, paused: bool | None = None) -> list[int]:
+    """IDs of the opening's lines that pass through the position (including the start).
+    paused: True = only paused lines, False = only live ones, None = all."""
     get_opening(s, opening_id)
     pos_id = _position_id(s, fen)
     if pos_id is None:
         return []
-    return list(
-        s.scalars(
-            select(Move.line_id)
-            .distinct()
-            .join(Line)
-            .where(
-                Line.opening_id == opening_id,
-                or_(Move.position_before_id == pos_id, Move.position_after_id == pos_id),
-            )
-            .order_by(Move.line_id)
+    q = (
+        select(Move.line_id)
+        .distinct()
+        .join(Line)
+        .where(
+            Line.opening_id == opening_id,
+            or_(Move.position_before_id == pos_id, Move.position_after_id == pos_id),
         )
+        .order_by(Move.line_id)
     )
+    if paused is not None:
+        q = q.where(Line.paused_at.is_not(None) if paused else Line.paused_at.is_(None))
+    return list(s.scalars(q))
 
 
 def delete_lines_through(s: Session, opening_id: int, fen: str) -> int:
@@ -481,15 +507,20 @@ def explorer(s: Session, opening_id: int, fen: str) -> list[dict]:
     out: list[dict] = []
     pos_id = _position_id(s, fen)
     if pos_id is not None:
-        n_lines = func.count(distinct(Move.line_id))
+        n_live = func.count(distinct(Move.line_id)).filter(Line.paused_at.is_(None))
+        n_paused = func.count(distinct(Move.line_id)).filter(Line.paused_at.is_not(None))
         rows = s.execute(
-            select(Move.uci, Move.san, n_lines)
+            select(Move.uci, Move.san, n_live, n_paused)
             .join(Line)
             .where(Line.opening_id == opening_id, Move.position_before_id == pos_id)
             .group_by(Move.uci, Move.san)
-            .order_by(n_lines.desc(), Move.san)
+            .order_by(n_live.desc(), n_paused.desc(), Move.san)
         ).all()
-        out = [{"uci": uci, "san": san, "lines": n, "transposes": False, "opening": None} for uci, san, n in rows]
+        # Moves only in paused lines are listed (to browse them) with paused = their lines.
+        out = [
+            {"uci": uci, "san": san, "lines": n, "paused": p, "transposes": False, "opening": None}
+            for uci, san, n, p in rows
+        ]
     after = _moves_after(fen, {m["uci"] for m in out})
     out += _transpositions(s, opening_id, after)
     for m in out:
@@ -556,7 +587,7 @@ def _transpositions(s: Session, opening_id: int, after: dict[str, tuple[str, str
         select(Position.key, n_lines)
         .join(Move, Move.position_after_id == Position.id)
         .join(Line, Line.id == Move.line_id)
-        .where(Line.opening_id == opening_id, Position.key.in_(list(after)))
+        .where(Line.opening_id == opening_id, Line.paused_at.is_(None), Position.key.in_(list(after)))
         .group_by(Position.key)
     ).all()
     found = [
@@ -582,6 +613,7 @@ def _opening_transpositions(s: Session, opening: Opening, after: dict[str, tuple
             Opening.repertoire_id == opening.repertoire_id,
             Opening.color == opening.color,
             Opening.id != opening.id,
+            Line.paused_at.is_(None),
             Position.key.in_(list(after)),
         )
         .group_by(Opening.id, Opening.name, Position.key)
@@ -624,6 +656,7 @@ def _replies_back(s: Session, opening: Opening, fen: str, known: set[str]) -> li
         .where(
             Opening.repertoire_id == opening.repertoire_id,
             Opening.color == opening.color,
+            Line.paused_at.is_(None),
             Position.key.in_(list(paths)),
             # further on in the lines, not back to an earlier position (…Ng8 Nb1 after 1.d4 Nf6 2.Nc3)
             Move.ply >= board.ply() + 2,

@@ -197,13 +197,14 @@ export class OffBookCards {
     const ok = await confirmDialog(
       'Make this your move?',
       `${formatMoves([...a.path.map((m) => m.san), a.san])} is added to ${this.opening.name} as a new line. ` +
-        `Your ${book} branch stays until you delete it on the board, and the new line needs your moves after ${a.san}.`,
+        `Your ${book} branch is paused (kept, so you can resume it later), and the new line needs your moves after ${a.san}.`,
       'Add line',
     );
     if (!ok) return;
     try {
       await api.addLine(this.opening.id, [...a.path.map((m) => m.uci), a.uci]);
-      toast(`Added. The board shows it: carry on adding your moves after ${a.san}.`);
+      const { paused } = await api.keepMove(this.opening.repertoire_id, this.opening.color, a.position_id, a.uci);
+      toast(`Added${paused ? ` and paused ${plural(paused, 'line')} with ${book}` : ''}. The board shows it: carry on adding your moves after ${a.san}.`);
       this.onChanged?.();
       this.onShow([...a.path.map((m) => m.san), a.san]);
     } catch (err) {

@@ -228,7 +228,9 @@ def overview(s: Session, repertoire_id: int) -> list[dict]:
     get_repertoire(s, repertoire_id)
     openings = s.scalars(select(Opening).where(Opening.repertoire_id == repertoire_id).order_by(Opening.color.desc(), Opening.name)).all()
     lines = s.execute(
-        select(Line.id, Line.opening_id, Line.next_review_on).join(Opening).where(Opening.repertoire_id == repertoire_id)
+        select(Line.id, Line.opening_id, Line.next_review_on)
+        .join(Opening)
+        .where(Opening.repertoire_id == repertoire_id, Line.paused_at.is_(None))
     ).all()
     ids = [line_id for line_id, _, _ in lines]
     streaks = current_streaks(s, ids)

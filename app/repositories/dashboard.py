@@ -59,27 +59,31 @@ def dashboard(s: Session, opening_id: int, tag_id: int | None = None, rest: bool
             return None
         return scheduler.retrievability(srs.Memory(line.srs_stability, line.srs_difficulty), (today - line.srs_reviewed_on).days)
 
-    reviewed = reviewed_line_ids(s, ids)
-    total_reviews = sum(len(h) for h in history.values())
-    total_correct = sum(1 for h in history.values() for correct, _ in h if correct)
+    # Paused lines are listed (flagged) but left out of the stats, forecast and breakdowns.
+    live = [line for line in lines if line.paused_at is None]
+    live_ids = [line.id for line in live]
+    reviewed = reviewed_line_ids(s, live_ids)
+    total_reviews = sum(len(history[i]) for i in live_ids)
+    total_correct = sum(1 for i in live_ids for correct, _ in history[i] if correct)
     return {
         "opening": summary,
         "tag_id": tag_id,
         "rest": rest,
         "stats": {
-            "lines": len(lines),
-            "due": sum(1 for line in lines if line.next_review_on <= today),
-            "next_review_on": min((line.next_review_on for line in lines), default=None),
+            "lines": len(live),
+            "paused": len(lines) - len(live),
+            "due": sum(1 for line in live if line.next_review_on <= today),
+            "next_review_on": min((line.next_review_on for line in live), default=None),
             "reviews": total_reviews,
             "accuracy": round(total_correct / total_reviews, 3) if total_reviews else None,
-            "mastery": mastery(ids, streaks, reviewed),
+            "mastery": mastery(live_ids, streaks, reviewed),
             "scheduler": scheduler.settings.scheduler,
         },
-        "forecast": forecast([line.next_review_on for line in lines], today),
+        "forecast": forecast([line.next_review_on for line in live], today),
         "branches": branch_breakdown(
-            s, opening_id, ids, streaks, reviewed, {line.id for line in lines if line.next_review_on <= today}
+            s, opening_id, live_ids, streaks, reviewed, {line.id for line in live if line.next_review_on <= today}
         ),
-        "problems": problem_positions(s, ids, moves),
+        "problems": problem_positions(s, live_ids, moves),
         "lines": [
             {
                 "id": line.id,
@@ -95,6 +99,7 @@ def dashboard(s: Session, opening_id: int, tag_id: int | None = None, rest: bool
                 "tags": sorted(line_tags[line.id]),
                 "bookmarked": line.bookmarked_at is not None,
                 "bookmark_note": line.bookmark_note,
+                "paused": line.paused_at is not None,
             }
             for line in lines
         ],

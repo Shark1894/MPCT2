@@ -98,7 +98,7 @@ def opening_tags(s: Session, opening_id: int) -> dict[str, str]:
         select(Move.line_id, Move.ply, Position.key)
         .join(Position, Position.id == Move.position_after_id)
         .join(Line, Line.id == Move.line_id)
-        .where(Line.opening_id == opening_id)
+        .where(Line.opening_id == opening_id, Line.paused_at.is_(None))
         .order_by(Move.line_id, Move.ply)
     ).all()
     keys: set[str] = set()

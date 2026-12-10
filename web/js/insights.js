@@ -57,12 +57,14 @@ export const FILTERS = {
   new: (l) => l.reviews === 0,
   mistakes: (l) => weakness(l) > 0,
   bookmarked: (l) => Boolean(l.bookmarked),
+  paused: () => true,
 };
 
 /** Lines after filter, move search and sort. Search matches the numbered move text ("Bf5", "3.e5"). */
 export function viewLines(lines, { sort = 'due', filter = 'all', search = '' } = {}) {
   const q = search.trim();
   return lines
+    .filter((l) => (filter === 'paused') === Boolean(l.paused)) // paused lines only under Paused
     .filter(FILTERS[filter] ?? FILTERS.all)
     .filter((l) => !q || ` ${formatMoves(l.moves)} `.includes(q))
     .sort(SORTS[sort] ?? SORTS.due);

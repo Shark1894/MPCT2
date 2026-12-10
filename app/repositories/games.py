@@ -276,7 +276,7 @@ def check_against_repertoire(s: Session, opening_id: int, ucis: list[str]) -> di
             select(Move.uci, Move.san)
             .join(Line)
             .join(Position, Position.id == Move.position_before_id)
-            .where(Line.opening_id == opening_id, Position.key == position_key(board))
+            .where(Line.opening_id == opening_id, Line.paused_at.is_(None), Position.key == position_key(board))
             .distinct()
         ).all()
         mover = "you" if user_plays_ply(m.ply, opening.color) else "opponent"

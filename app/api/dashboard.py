@@ -35,6 +35,7 @@ class BranchStages(BaseModel):
 
 class DashboardStats(BaseModel):
     lines: int
+    paused: int = 0  # paused lines (not in lines, due or the stats)
     due: int
     next_review_on: date | None
     reviews: int
@@ -84,6 +85,7 @@ class DashboardLine(BaseModel):
     tags: list[int]  # ids of the branch tags this line passes through
     bookmarked: bool
     bookmark_note: str | None
+    paused: bool = False
 
 
 class DashboardOut(BaseModel):

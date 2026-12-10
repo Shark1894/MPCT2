@@ -6,6 +6,8 @@ import { GapsCard } from './gaps.js';
 import { pct } from './memory-core.js';
 import { showLineMemory } from './memory.js';
 import { OffBookCards } from './offbook.js';
+import { PausedCards } from './pausedcards.js';
+import { resumeWithChecks } from './paused.js';
 import { confirmDialog, describeDue, daysFromToday, fillOpeningSelect, fillTagSelect, formDialog, plural, store, toast } from './ui.js';
 import {
   enableTips,
@@ -42,6 +44,13 @@ export class DashboardView {
     this.openOpenings = new Set(); // overview openings showing their branches
     this.gaps = new GapsCard({ onShow: (sans) => this.onShowLine(sans) });
     this.offbook = new OffBookCards({ onShow: (sans) => this.onShowLine(sans), onChanged: () => this.repertoire.reloadOpenings() });
+    this.paused = new PausedCards({
+      onShow: (sans) => this.onShowLine(sans),
+      onChanged: async () => {
+        await this.repertoire.reloadOpenings().catch(() => {});
+        await this.refresh();
+      },
+    });
     this.view = { sort: 'due', filter: 'all', search: '', ...store.get('dashView', {}) };
     this.el = {
       opening: $('dash-opening'),
@@ -162,6 +171,8 @@ export class DashboardView {
     fillOpeningSelect(sel, openings);
     const opening = this._opening();
     const hasOpening = Boolean(opening);
+    this.paused.setContext(this.repertoire.repId, opening ?? null);
+    this.paused.load();
     for (const b of [sel, this.el.trainAll, this.el.resetAll, this.el.deleteAll, this.el.deleteOpening]) b.disabled = !hasOpening;
     if (!hasOpening) {
       this.data = null;
@@ -191,6 +202,9 @@ export class DashboardView {
       return;
     }
     if (this._opening()?.id !== data.opening.id || this.repertoire.tagId !== (data.rest ? -data.tag_id : data.tag_id)) return; // changed meanwhile
+    // Paused lines are only listed (Show: Paused); everything else works on the live ones.
+    data.allLines = data.lines;
+    data.lines = data.lines.filter((l) => !l.paused);
     this.data = data;
     this._render();
   }
@@ -262,6 +276,7 @@ export class DashboardView {
     e.trainDue.disabled = stats.due === 0;
     e.trainAll.disabled = stats.lines === 0;
     e.stats.lines.textContent = stats.lines;
+    e.stats.lines.title = stats.paused ? `${plural(stats.paused, 'paused line')} not counted (Lines › Show › Paused)` : '';
     e.stats.due.textContent = stats.due;
     e.stats.next.textContent = stats.next_review_on ? describeDue(stats.next_review_on) : '—';
     e.stats.reviews.textContent = stats.reviews;
@@ -298,11 +313,19 @@ export class DashboardView {
   _renderLines() {
     const e = this.el;
     const all = this.data.lines;
-    const shown = viewLines(all, this.view);
+    const pausedView = this.view.filter === 'paused';
+    const shown = viewLines(this.data.allLines ?? all, this.view);
+    const nPaused = this.data.stats.paused ?? 0;
     e.lines.innerHTML = '';
-    e.showing.textContent = all.length ? `Showing ${shown.length} of ${plural(all.length, 'line')}` : '';
+    e.showing.textContent = pausedView
+      ? `${plural(shown.length, 'paused line')}`
+      : all.length
+        ? `Showing ${shown.length} of ${plural(all.length, 'line')}${nPaused ? ` (${nPaused} paused)` : ''}`
+        : '';
     e.empty.hidden = shown.length > 0;
-    e.empty.textContent = !all.length
+    e.empty.textContent = pausedView
+      ? 'No paused lines. Pause a branch on the Board view with Pause line.'
+      : !all.length
       ? this.data.tag_id
         ? 'No lines pass through this branch’s position.'
         : 'No lines yet. Add some from the Board view with Add line.'
@@ -310,7 +333,7 @@ export class DashboardView {
         ? 'No bookmarked lines. Tap ☆ on a line, here or while training, to bookmark it.'
         : 'No lines match. Change Show or clear the move search.';
     // Train exactly what the list shows (only offered when it's narrower than Train all).
-    const narrowed = shown.length > 0 && shown.length < all.length;
+    const narrowed = !pausedView && shown.length > 0 && shown.length < all.length;
     e.trainShown.hidden = !narrowed;
     e.trainShown.textContent =
       this.view.filter === 'bookmarked' && !this.view.search.trim()
@@ -343,8 +366,9 @@ export class DashboardView {
 
     const due = document.createElement('div');
     due.className = 'dash-due';
-    due.textContent = describeDue(line.next_review_on);
-    if (daysFromToday(line.next_review_on) <= 0) due.classList.add('is-due');
+    due.textContent = line.paused ? 'Paused' : describeDue(line.next_review_on);
+    if (line.paused) row.classList.add('is-paused');
+    else if (daysFromToday(line.next_review_on) <= 0) due.classList.add('is-due');
 
     // Stage, and recall now underneath; opens the line's memory (FSRS numbers and history).
     const streak = document.createElement('button');
@@ -380,9 +404,12 @@ export class DashboardView {
     star.setAttribute('aria-label', star.title);
     actions.append(
       star,
-      this._button('Train', () => this.onTrain(this._opening(), 'all', line.id, null), 'primary'),
+      line.paused
+        ? this._button('Resume', () => this.resumeLine(line), 'primary')
+        : this._button('Train', () => this.onTrain(this._opening(), 'all', line.id, null), 'primary'),
       this._button('Show', () => this.onShowLine(line.moves)),
       this._button('Reset', () => this.resetLine(line)),
+      ...(line.paused ? [] : [this._button('Pause', () => this.pauseLine(line))]),
       this._button('Delete', () => this.deleteLine(line), 'danger-outline'),
     );
 
@@ -483,6 +510,27 @@ export class DashboardView {
     }
   }
 
+  async pauseLine(line) {
+    try {
+      await api.pauseLines([line.id]);
+      await this._after('Line paused: it’s under Show › Paused until you resume it');
+    } catch (err) {
+      toast(err.message, 'error');
+    }
+  }
+
+  async resumeLine(line) {
+    try {
+      const r = await resumeWithChecks((opts) => api.resumeLines([line.id], opts), 'this line');
+      if (r?.resumed) {
+        await this.repertoire.reloadOpenings().catch(() => {});
+        await this.refresh();
+      }
+    } catch (err) {
+      toast(err.message, 'error');
+    }
+  }
+
   async deleteLine(line) {
     const ok = await confirmDialog('Delete this line?', `${formatLine(line.moves)}\n\nIt can't be undone.`);
     if (!ok) return;
@@ -499,7 +547,7 @@ export class DashboardView {
     if (!o) return;
     const ok = await confirmDialog(
       `Reset all lines in ${o.name}?`,
-      `The review history of ${plural(o.lines, 'line')} is cleared and they all become due today.`,
+      `The review history of ${plural(o.lines + (o.paused ?? 0), 'line')}${o.paused ? ` (${o.paused} paused)` : ''} is cleared and they all become due today.`,
       'Reset all',
     );
     if (!ok) return;
@@ -516,7 +564,7 @@ export class DashboardView {
     if (!o) return;
     const ok = await confirmDialog(
       `Delete all lines in ${o.name}?`,
-      `${plural(o.lines, 'line')} and their review history will be deleted. The opening itself is kept. It can't be undone.`,
+      `${plural(o.lines + (o.paused ?? 0), 'line')}${o.paused ? ` (${o.paused} paused)` : ''} and their review history will be deleted. The opening itself is kept. It can't be undone.`,
       'Delete all',
     );
     if (!ok) return;

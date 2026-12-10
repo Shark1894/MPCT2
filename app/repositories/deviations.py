@@ -37,7 +37,7 @@ def _repertoire_moves(s: Session, opening: Opening) -> tuple[dict[str, list[str]
         .join(Move, Move.position_before_id == Position.id)
         .join(Line, Line.id == Move.line_id)
         .join(Opening, Opening.id == Line.opening_id)
-        .where(Opening.repertoire_id == opening.repertoire_id, Opening.color == opening.color)
+        .where(Opening.repertoire_id == opening.repertoire_id, Opening.color == opening.color, Line.paused_at.is_(None))
     ).all()
     mine: dict[str, set[str]] = {}
     theirs: dict[str, set[str]] = {}
@@ -71,7 +71,8 @@ def drill_session(s: Session, opening_id: int, tag_id: int | None = None, count:
 
     opening = get_opening(s, opening_id)
     moves = _opening_lines_moves(s, opening_id)
-    ids = sorted(moves)
+    paused = set(s.scalars(select(Line.id).where(Line.opening_id == opening_id, Line.paused_at.is_not(None))))
+    ids = sorted(set(moves) - paused)
     if tag_id is not None:
         ids = sorted(set(ids) & lines_with_tag(s, opening_id, tag_id))
     ids = [i for i in ids if len(moves[i]) >= 3]
@@ -103,10 +104,12 @@ def due_items(s: Session, opening_id: int) -> list[DeviationItem]:
     return list(
         s.scalars(
             select(DeviationItem)
+            .outerjoin(Line, Line.id == DeviationItem.line_id)
             .where(
                 DeviationItem.opening_id == opening_id,
                 DeviationItem.dismissed.is_(False),
                 DeviationItem.next_review_on <= date.today(),
+                Line.paused_at.is_(None),  # none for items without a line (outer join)
             )
             .order_by(DeviationItem.next_review_on, DeviationItem.id)
         ).all()

@@ -54,7 +54,7 @@ def _line_moves(s: Session, opening_ids: list[int]) -> dict[int, list]:
     rows = s.execute(
         select(Move.line_id, Move.ply, Move.uci, Move.san, Move.position_before_id, Move.position_after_id, Line.opening_id)
         .join(Line, Line.id == Move.line_id)
-        .where(Line.opening_id.in_(opening_ids))
+        .where(Line.opening_id.in_(opening_ids), Line.paused_at.is_(None))
         .order_by(Move.line_id, Move.ply)
     ).all()
     for row in rows:
@@ -135,7 +135,12 @@ def record_results(s: Session, results: list[dict]) -> int:
         ply = s.scalar(
             select(Move.ply)
             .join(Line, Line.id == Move.line_id)
-            .where(Line.opening_id == opening.id, Move.position_before_id == r["position_id"], Move.uci == r["expected_uci"])
+            .where(
+                Line.opening_id == opening.id,
+                Line.paused_at.is_(None),
+                Move.position_before_id == r["position_id"],
+                Move.uci == r["expected_uci"],
+            )
             .limit(1)
         )
         if ply is None or not user_plays_ply(ply, opening.color):

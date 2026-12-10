@@ -62,6 +62,17 @@ export const api = {
   addLine: (openingId, moves) => request('POST', `/openings/${openingId}/lines`, { body: { moves } }),
   countLinesThrough: (openingId, fen) => request('GET', `/openings/${openingId}/lines/through`, { params: { fen } }),
   deleteLinesThrough: (openingId, fen) => request('DELETE', `/openings/${openingId}/lines/through`, { params: { fen } }),
+  // Paused lines: kept, but out of training and counts until resumed
+  pauseLinesThrough: (openingId, fen) => request('POST', `/openings/${openingId}/lines/through/pause`, { params: { fen } }),
+  resumeLinesThrough: (openingId, fen, { swap = false, force = false } = {}) =>
+    request('POST', `/openings/${openingId}/lines/through/resume`, { params: { fen }, body: { swap, force } }),
+  pauseLines: (lineIds) => request('POST', '/lines/pause', { body: { line_ids: lineIds } }),
+  resumeLines: (lineIds, { swap = false, force = false } = {}) =>
+    request('POST', '/lines/resume', { body: { line_ids: lineIds, swap, force } }),
+  pausedBranches: (openingId) => request('GET', `/openings/${openingId}/paused`),
+  conflicts: (repId) => request('GET', `/repertoires/${repId}/conflicts`),
+  keepMove: (repId, color, positionId, uci) =>
+    request('POST', `/repertoires/${repId}/conflicts/keep`, { body: { color, position_id: positionId, uci } }),
 
   explorer: (openingId, fen) => request('GET', `/openings/${openingId}/explorer`, { params: { fen } }),
 

@@ -4,6 +4,8 @@
 import { importCourse } from './courseimport.js';
 import { api } from './api.js';
 import { PASS_NO_SAVE, START_FEN } from './game.js';
+import { pauseButtonLabel } from './paused-core.js';
+import { resumeWithChecks, settleAddedConflicts } from './paused.js';
 import { confirmDialog, fillOpeningSelect, fillTagSelect, formDialog, store, tagFilterOf, toast } from './ui.js';
 
 const $ = (id) => document.getElementById(id);
@@ -59,6 +61,7 @@ export class RepertoirePanel {
       explorer: $('explorer'),
       lineAdd: $('line-add'),
       lineDelete: $('line-delete'),
+      linePause: $('line-pause'),
       commentCurrent: $('comment-current'),
       commentPrevious: $('comment-previous'),
       commentPreviousBox: $('comment-previous-box'),
@@ -97,6 +100,7 @@ export class RepertoirePanel {
     e.openingImportRep.addEventListener('click', () => this.importFromRepertoire());
     e.lineAdd.addEventListener('click', () => this.addLine());
     e.lineDelete.addEventListener('click', () => this.deleteLines());
+    e.linePause.addEventListener('click', () => this.pauseOrResume());
     e.trainDue.addEventListener('click', () => this._opening() && this.onTrain(this._opening(), 'due', this.currentTag()));
     e.trainAll.addEventListener('click', () => this._opening() && this.onTrain(this._opening(), 'all', this.currentTag()));
     e.trainDrill.addEventListener('click', () =>
@@ -306,6 +310,7 @@ export class RepertoirePanel {
     }
     const parts = [o.color === 'white' ? 'White' : 'Black', `${o.lines} line${o.lines === 1 ? '' : 's'}`];
     if (o.lines) parts.push(o.due ? `${o.due} due` : `next review ${o.next_review_on}`);
+    if (o.paused) parts.push(`${o.paused} paused`);
     this.el.openingInfo.textContent = parts.join(' · ');
   }
 
@@ -429,7 +434,7 @@ export class RepertoirePanel {
     e.repRename.disabled = e.repDelete.disabled = e.openingImport.disabled = !this.repId;
     e.openingImportRep.disabled = !this.repId || this.repertoires.length < 2;
     e.openingEdit.disabled = e.openingDelete.disabled = !this.openingId;
-    e.lineAdd.disabled = e.lineDelete.disabled = !this.openingId;
+    e.lineAdd.disabled = e.lineDelete.disabled = e.linePause.disabled = !this.openingId;
     this._lockComment();
   }
 
@@ -461,13 +466,15 @@ export class RepertoirePanel {
     try {
       const res = await api.addLine(o.id, moves);
       const n = res.moves_added;
+      const paused = res.paused ? ' (a paused line: resume it to train it)' : '';
       toast(
-        res.status === 'created'
+        (res.status === 'created'
           ? `Added a new line to ${o.name}`
           : res.status === 'extended'
             ? `Extended a line by ${n} move${n === 1 ? '' : 's'}`
-            : 'Already in the repertoire',
+            : 'Already in the repertoire') + paused,
       );
+      if (res.status !== 'exists') await settleAddedConflicts(res, this.repId, o.color);
       await this._reloadOpenings();
       this.refresh(true);
     } catch (err) {
@@ -500,6 +507,54 @@ export class RepertoirePanel {
     } catch (err) {
       this._fail(err);
     }
+  }
+
+  /** Pause the live lines through this position, or resume them if they're all paused. */
+  async pauseOrResume() {
+    const o = this._opening();
+    if (!o) return;
+    const fen = this.game.fen();
+    try {
+      const counts = await api.countLinesThrough(o.id, fen);
+      const { action } = pauseButtonLabel(counts);
+      if (!action) {
+        toast('No lines in this opening pass through this position.');
+        return;
+      }
+      if (action === 'resume') {
+        const r = await resumeWithChecks(
+          (opts) => api.resumeLinesThrough(o.id, fen, opts),
+          counts.paused === 1 ? 'this line' : `these ${counts.paused} lines`,
+        );
+        if (!r) return;
+      } else {
+        const atStart = this.game.ply === 0;
+        const also = counts.paused ? ` (${counts.paused} already paused)` : '';
+        const ok = await confirmDialog(
+          `Pause ${counts.live} line${counts.live === 1 ? '' : 's'}?`,
+          (atStart ? `This is the starting position, so this pauses every line in ${o.name}${also}.` : `Every line in ${o.name} through this position${also}.`) +
+            ' Paused lines keep their moves and stage but aren’t due or trained until you resume them (here, or from the Dashboard).',
+          'Pause',
+        );
+        if (!ok) return;
+        const res = await api.pauseLinesThrough(o.id, fen);
+        toast(`Paused ${res.paused} line${res.paused === 1 ? '' : 's'}`);
+      }
+      await this._reloadOpenings();
+      this.refresh(true);
+    } catch (err) {
+      this._fail(err);
+    }
+  }
+
+  _renderPauseButton(counts) {
+    const btn = this.el.linePause;
+    const { label, action } = pauseButtonLabel(counts);
+    btn.textContent = label;
+    btn.title =
+      action === 'resume'
+        ? `Resume the ${counts.paused} paused line${counts.paused === 1 ? '' : 's'} through this position`
+        : 'Pause every line through this position: kept, but not due or trained until resumed';
   }
 
   // ---- branch tags --------------------------------------------------------
@@ -730,6 +785,7 @@ export class RepertoirePanel {
   /** Refresh opening counts (e.g. after training). */
   async reloadOpenings() {
     await this._reloadOpenings();
+    this.refresh(true); // the explorer too (lines may have been paused or resumed elsewhere)
   }
 
   // ---- position-dependent content -----------------------------------------
@@ -759,18 +815,22 @@ export class RepertoirePanel {
     const repId = this.repId;
     const openingId = this.openingId;
 
-    const [explorer, current, previous, tagsAt] = await Promise.all([
+    const [explorer, current, previous, tagsAt, through] = await Promise.all([
       openingId && !this.training ? api.explorer(openingId, fen).catch((err) => err) : [],
       repId ? api.comment(repId, fen).catch(() => null) : null,
       repId && prevFen ? api.comment(repId, prevFen).catch(() => null) : null,
       openingId && this.tags.length && game.ply > 0 ? api.tagsAt(openingId, fen).catch(() => []) : [],
+      openingId && !this.training && game.startFen === START_FEN ? api.countLinesThrough(openingId, fen).catch(() => null) : null,
     ]);
     if (token !== this.token) return; // the position moved on while we waited
 
     this.tagsAt = { fen, openingId, ids: tagsAt };
     this._renderBranches(); // with any branches transposed into
 
-    if (!this.training) this._renderExplorer(explorer, openingId);
+    if (!this.training) {
+      this._renderExplorer(explorer, openingId);
+      this._renderPauseButton(through);
+    }
     // Don't overwrite text being typed for this position since the request went out.
     if (!(this.pendingComment && this.pendingComment.fen === fen)) {
       this.el.commentCurrent.value = current?.comment ?? '';
@@ -851,7 +911,8 @@ export class RepertoirePanel {
     for (const m of moves) {
       const btn = document.createElement('button');
       btn.type = 'button';
-      btn.className = `explorer-move${m.transposes ? ' transposes' : ''}${m.opening ? ' into-opening' : ''}${m.reply ? ' via-reply' : ''}`;
+      const onlyPaused = !m.lines && m.paused > 0;
+      btn.className = `explorer-move${m.transposes ? ' transposes' : ''}${m.opening ? ' into-opening' : ''}${m.reply ? ' via-reply' : ''}${onlyPaused ? ' paused' : ''}`;
       btn.innerHTML = `<span class="move-main"><span class="san"></span></span><span class="count"></span>`;
       btn.querySelector('.san').textContent = m.san;
       if (m.tag) {
@@ -873,14 +934,27 @@ export class RepertoirePanel {
       } else if (m.transposes) {
         count.textContent = `transposes · ${lines}`;
         btn.title = `${m.san} reaches a position in your lines by another move order (${lines} go through it)`;
+      } else if (onlyPaused) {
+        count.textContent = `paused · ${m.paused} line${m.paused === 1 ? '' : 's'}`;
+        btn.title = `${m.san} is only in paused lines: not trained until you resume them (Resume line)`;
       } else {
-        count.textContent = lines;
+        count.textContent = m.paused ? `${lines} · ${m.paused} paused` : lines;
       }
       btn.addEventListener('click', () => this.onPlaySan(m.san));
       box.appendChild(btn);
     }
     const brush = (m) =>
-      m.reply ? (m.opening ? 'viaReplyOpening' : 'viaReply') : m.opening ? 'intoOpening' : m.transposes ? 'blue' : 'green';
+      m.reply
+        ? m.opening
+          ? 'viaReplyOpening'
+          : 'viaReply'
+        : m.opening
+          ? 'intoOpening'
+          : m.transposes
+            ? 'blue'
+            : !m.lines && m.paused
+              ? 'paused'
+              : 'green';
     this.onShapes(moves.map((m) => ({ orig: m.uci.slice(0, 2), dest: m.uci.slice(2, 4), brush: brush(m) })));
   }
 

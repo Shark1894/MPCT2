@@ -146,6 +146,49 @@ export function infoDialog(title, nodes = []) {
   });
 }
 
+/**
+ * A modal with several buttons. choices: [{ label, value, kind: 'primary' | 'danger' | '' }],
+ * shown after Cancel in the order given. Resolves to the chosen value, or null if cancelled.
+ */
+export function choiceDialog(title, message, choices) {
+  const dlg = getDialog();
+  dlg.innerHTML = '';
+  const form = document.createElement('form');
+  form.method = 'dialog';
+  const h = document.createElement('h2');
+  h.textContent = title;
+  const p = document.createElement('p');
+  p.className = 'modal-message';
+  p.textContent = message;
+  const actions = document.createElement('div');
+  actions.className = 'modal-actions';
+  const cancel = document.createElement('button');
+  cancel.type = 'button';
+  cancel.textContent = 'Cancel';
+  actions.appendChild(cancel);
+  let result = null;
+  const buttons = choices.map((c) => {
+    const btn = document.createElement('button');
+    btn.type = 'button';
+    btn.textContent = c.label;
+    if (c.kind) btn.className = c.kind;
+    btn.addEventListener('click', () => {
+      result = c.value;
+      dlg.close();
+    });
+    actions.appendChild(btn);
+    return btn;
+  });
+  cancel.addEventListener('click', () => dlg.close());
+  form.append(h, p, actions);
+  dlg.appendChild(form);
+  return new Promise((resolve) => {
+    dlg.addEventListener('close', () => resolve(result), { once: true });
+    dlg.showModal();
+    (buttons.find((b) => b.classList.contains('primary')) ?? cancel).focus();
+  });
+}
+
 export async function confirmDialog(title, message, confirmLabel = 'Delete') {
   return (await formDialog({ title, message, submit: confirmLabel, danger: true })) !== null;
 }

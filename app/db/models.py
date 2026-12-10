@@ -85,6 +85,9 @@ class Line(Base):
     # Bookmark: set when starred; the optional note belongs to the bookmark.
     bookmarked_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     bookmark_note: Mapped[str | None] = mapped_column(Text)
+    # Paused: kept (moves, stage, history) but out of training, due counts and the repertoire
+    # checks until resumed. Lines paused together share the time (one branch).
+    paused_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
 
     opening: Mapped[Opening] = relationship(back_populates="lines")
     moves: Mapped[list["Move"]] = relationship(
